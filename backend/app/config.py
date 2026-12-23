@@ -59,6 +59,12 @@ class Settings(BaseSettings):
     admin_login_rate_window_seconds: int = 60
     quotation_create_rate_limit: int = 20
     quotation_create_rate_window_seconds: int = 60
+    calculator_preview_rate_limit: int = 60
+    calculator_preview_rate_window_seconds: int = 60
+
+    max_surface_dimension_mm: int = 25000
+    max_tiles_per_surface: int = 2500
+    max_total_tiles_per_request: int = 6000
 
     @model_validator(mode="after")
     def validate_production_secrets(self) -> "Settings":

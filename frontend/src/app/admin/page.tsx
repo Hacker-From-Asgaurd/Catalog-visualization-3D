@@ -28,6 +28,10 @@ const DEFAULT_SETTINGS_FORM: AdminSettings = {
   currency_symbol: "₹",
   quote_prefix: "QT",
   wastage_pct: "5.00",
+  wastage_diagonal_pct: null,
+  wastage_brick_pct: null,
+  wastage_herringbone_pct: null,
+  wastage_chevron_pct: null,
   default_joint_mm: 2,
   adhesive_kg_per_m2: "4.500",
   adhesive_pack_kg: "20.00",
@@ -74,6 +78,7 @@ export default function AdminPage() {
     tiles_per_box: 4,
     price_per_m2: "750.00",
     stock_boxes: 20,
+    colour_hex: "#E7E2D8",
     description: "",
   });
 
@@ -151,6 +156,7 @@ export default function AdminPage() {
         tiles_per_box: 4,
         price_per_m2: "750.00",
         stock_boxes: 20,
+        colour_hex: "#E7E2D8",
         description: "",
       });
       await loadAll(token);
@@ -410,6 +416,15 @@ export default function AdminPage() {
                 onChange={(e) => setProdForm({ ...prodForm, stock_boxes: Number(e.target.value) })}
                 className="rounded-lg border border-stone-300 px-2.5 py-2"
               />
+              <div className="flex items-center gap-2 rounded-lg border border-stone-300 px-2.5 py-1.5">
+                <span className="text-xs text-stone-500">Preview Colour</span>
+                <input
+                  type="color"
+                  value={prodForm.colour_hex || "#E7E2D8"}
+                  onChange={(e) => setProdForm({ ...prodForm, colour_hex: e.target.value })}
+                  className="h-6 w-10 cursor-pointer"
+                />
+              </div>
             </div>
             <button
               type="submit"
@@ -464,6 +479,7 @@ export default function AdminPage() {
                         tiles_per_box: p.tiles_per_box,
                         price_per_m2: String(p.price_per_m2),
                         stock_boxes: p.stock_boxes,
+                        colour_hex: p.colour_hex || "#E7E2D8",
                         description: p.description || "",
                       });
                     }}
@@ -509,40 +525,47 @@ export default function AdminPage() {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
             {(
               [
-                ["showroom_name", "Showroom Name", "text"],
-                ["currency_symbol", "Currency Symbol", "text"],
-                ["quote_prefix", "Quote Prefix", "text"],
-                ["wastage_pct", "Wastage (%)", "number"],
-                ["default_joint_mm", "Default Joint (mm)", "number"],
-                ["labour_rate_per_m2", "Labour Rate (/m²)", "number"],
-                ["transport_flat_rate", "Transport Flat Rate", "number"],
-                ["adhesive_kg_per_m2", "Adhesive (kg/m²)", "number"],
-                ["adhesive_pack_kg", "Adhesive Pack (kg)", "number"],
-                ["adhesive_price_per_pack", "Adhesive Price / pack", "number"],
-                ["grout_depth_mm", "Grout Depth (mm)", "number"],
-                ["grout_density_kg_dm3", "Grout Density (kg/dm³)", "number"],
-                ["grout_pack_kg", "Grout Pack (kg)", "number"],
-                ["grout_price_per_pack", "Grout Price / pack", "number"],
-                ["tile_tax_pct", "Tile Tax (%)", "number"],
-                ["adhesive_tax_pct", "Adhesive Tax (%)", "number"],
-                ["grout_tax_pct", "Grout Tax (%)", "number"],
-                ["labour_tax_pct", "Labour Tax (%)", "number"],
-                ["transport_tax_pct", "Transport Tax (%)", "number"],
+                ["showroom_name", "Showroom Name", "text", true],
+                ["currency_symbol", "Currency Symbol", "text", true],
+                ["quote_prefix", "Quote Prefix", "text", true],
+                ["wastage_pct", "Straight Wastage (%)", "number", true],
+                ["wastage_diagonal_pct", "Diagonal 45° Wastage (%)", "number", false],
+                ["wastage_brick_pct", "Brick Wastage (%)", "number", false],
+                ["wastage_herringbone_pct", "Herringbone Wastage (%)", "number", false],
+                ["wastage_chevron_pct", "Chevron Wastage (%)", "number", false],
+                ["default_joint_mm", "Default Joint (mm)", "number", true],
+                ["labour_rate_per_m2", "Labour Rate (/m²)", "number", true],
+                ["transport_flat_rate", "Transport Flat Rate", "number", true],
+                ["adhesive_kg_per_m2", "Adhesive (kg/m²)", "number", true],
+                ["adhesive_pack_kg", "Adhesive Pack (kg)", "number", true],
+                ["adhesive_price_per_pack", "Adhesive Price / pack", "number", true],
+                ["grout_depth_mm", "Grout Depth (mm)", "number", true],
+                ["grout_density_kg_dm3", "Grout Density (kg/dm³)", "number", true],
+                ["grout_pack_kg", "Grout Pack (kg)", "number", true],
+                ["grout_price_per_pack", "Grout Price / pack", "number", true],
+                ["tile_tax_pct", "Tile Tax (%)", "number", true],
+                ["adhesive_tax_pct", "Adhesive Tax (%)", "number", true],
+                ["grout_tax_pct", "Grout Tax (%)", "number", true],
+                ["labour_tax_pct", "Labour Tax (%)", "number", true],
+                ["transport_tax_pct", "Transport Tax (%)", "number", true],
               ] as const
-            ).map(([key, label, type]) => (
+            ).map(([key, label, type, isRequired]) => (
               <div key={key}>
                 <label className="block text-xs font-medium text-stone-600 mb-1">{label}</label>
                 <input
                   type={type}
                   step={type === "number" ? "any" : undefined}
-                  required
-                  value={String(settingsForm[key])}
+                  required={isRequired}
+                  placeholder={!isRequired ? "Unset" : undefined}
+                  value={settingsForm[key] === null ? "" : String(settingsForm[key])}
                   onChange={(e) =>
                     setSettingsForm({
                       ...settingsForm,
                       [key]:
                         key === "default_joint_mm" || key === "grout_depth_mm"
                           ? Number(e.target.value)
+                          : e.target.value === "" && !isRequired
+                          ? null
                           : e.target.value,
                     })
                   }

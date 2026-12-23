@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Filter, PackageCheck, PackageX, Search, SlidersHorizontal, X } from "lucide-react";
+import { Filter, GitCompare, PackageCheck, PackageX, Search, SlidersHorizontal, X } from "lucide-react";
 import { formatMoney, getFilterFacets, getPublicConfig, listProducts, mediaUrl } from "@/lib/api";
 import { TILE_TYPES, type FilterFacets, type Product, type PublicConfig } from "@/lib/types";
 
@@ -24,6 +24,8 @@ export default function CataloguePage() {
   const [inStockOnly, setInStockOnly] = useState(false);
   const [sort, setSort] = useState("newest");
   const [filtersOpen, setFiltersOpen] = useState(false);
+
+  const [compareCodes, setCompareCodes] = useState<string[]>([]);
 
   const currency = config?.currency_symbol || "₹";
 
@@ -64,6 +66,14 @@ export default function CataloguePage() {
     return () => clearTimeout(timer);
   }, [loadProducts]);
 
+  const toggleCompare = (code: string) => {
+    setCompareCodes((prev) => {
+      if (prev.includes(code)) return prev.filter((c) => c !== code);
+      if (prev.length >= 4) return prev;
+      return [...prev, code];
+    });
+  };
+
   const clearFilters = () => {
     setQ("");
     setTileType("");
@@ -82,7 +92,6 @@ export default function CataloguePage() {
 
   return (
     <div className="space-y-4">
-      {/* Header & Search */}
       <div className="flex flex-col gap-3">
         <div className="flex items-center justify-between gap-2">
           <div>
@@ -90,7 +99,7 @@ export default function CataloguePage() {
               {config?.showroom_name || "Tile Catalogue"}
             </h1>
             <p className="text-xs sm:text-sm text-stone-500">
-              Search, filter, and calculate straight-lay tile requirements
+              Search, filter, compare up to 4 tiles, and preview 2D/3D room layouts
             </p>
           </div>
           <Link
@@ -127,7 +136,6 @@ export default function CataloguePage() {
           </button>
         </div>
 
-        {/* Horizontal scrollable tile type chips */}
         <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
           <button
             type="button"
@@ -157,7 +165,6 @@ export default function CataloguePage() {
         </div>
       </div>
 
-      {/* Expandable Filter Panel */}
       {filtersOpen && (
         <div className="bg-white rounded-2xl border border-stone-200 p-4 space-y-3 shadow-xs">
           <div className="flex items-center justify-between">
@@ -273,7 +280,35 @@ export default function CataloguePage() {
         </div>
       )}
 
-      {/* Results count */}
+      {/* Compare Bar */}
+      {compareCodes.length > 0 && (
+        <div className="bg-stone-900 text-white rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs sm:text-sm">
+            <span className="font-semibold">{compareCodes.length}/4 selected to compare:</span>{" "}
+            <span className="text-stone-300">{compareCodes.join(", ")}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setCompareCodes([])}
+              className="text-xs text-stone-300 hover:text-white px-2 py-1"
+            >
+              Clear
+            </button>
+            {compareCodes.length >= 2 ? (
+              <Link
+                href={`/compare?codes=${encodeURIComponent(compareCodes.join(","))}`}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500 text-stone-950 text-xs font-bold hover:bg-amber-400"
+              >
+                <GitCompare className="h-3.5 w-3.5" /> Compare ({compareCodes.length})
+              </Link>
+            ) : (
+              <span className="text-[11px] text-amber-300">Select at least 2 products</span>
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="flex items-center justify-between text-xs text-stone-500">
         <span>{loading ? "Loading tiles..." : `${total} tile${total === 1 ? "" : "s"} found`}</span>
       </div>
@@ -293,48 +328,50 @@ export default function CataloguePage() {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {products.map((product) => {
             const primaryImg = product.images.find((i) => i.is_primary) || product.images[0];
+            const isSelected = compareCodes.includes(product.code);
             return (
-              <Link
+              <div
                 key={product.id}
-                href={`/products/${encodeURIComponent(product.code)}`}
                 className="group bg-white rounded-2xl border border-stone-200 overflow-hidden hover:border-amber-400 hover:shadow-sm transition flex flex-col"
               >
-                <div className="aspect-[4/3] bg-stone-100 relative overflow-hidden">
-                  {primaryImg ? (
-                    <img
-                      src={mediaUrl(primaryImg.url)}
-                      alt={primaryImg.alt_text || product.name}
-                      className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-stone-400 text-xs">
-                      No image
-                    </div>
-                  )}
-                  <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-white/90 text-stone-800 capitalize shadow-xs">
-                    {product.tile_type}
-                  </span>
-                  <span
-                    className={`absolute top-2.5 right-2.5 inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-medium ${
-                      product.stock_boxes > 0
-                        ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
-                        : "bg-red-50 text-red-700 border border-red-200"
-                    }`}
-                  >
-                    {product.stock_boxes > 0 ? (
-                      <>
-                        <PackageCheck className="h-3 w-3" /> {product.stock_boxes} boxes
-                      </>
+                <Link href={`/products/${encodeURIComponent(product.code)}`} className="block">
+                  <div className="aspect-[4/3] bg-stone-100 relative overflow-hidden">
+                    {primaryImg ? (
+                      <img
+                        src={mediaUrl(primaryImg.url)}
+                        alt={primaryImg.alt_text || product.name}
+                        className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                      />
                     ) : (
-                      <>
-                        <PackageX className="h-3 w-3" /> Out of stock
-                      </>
+                      <div className="w-full h-full flex items-center justify-center text-stone-400 text-xs">
+                        No image
+                      </div>
                     )}
-                  </span>
-                </div>
+                    <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-white/90 text-stone-800 capitalize shadow-xs">
+                      {product.tile_type}
+                    </span>
+                    <span
+                      className={`absolute top-2.5 right-2.5 inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-medium ${
+                        product.stock_boxes > 0
+                          ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                          : "bg-red-50 text-red-700 border border-red-200"
+                      }`}
+                    >
+                      {product.stock_boxes > 0 ? (
+                        <>
+                          <PackageCheck className="h-3 w-3" /> {product.stock_boxes} boxes
+                        </>
+                      ) : (
+                        <>
+                          <PackageX className="h-3 w-3" /> Out of stock
+                        </>
+                      )}
+                    </span>
+                  </div>
+                </Link>
 
                 <div className="p-4 flex-1 flex flex-col justify-between gap-2">
-                  <div>
+                  <Link href={`/products/${encodeURIComponent(product.code)}`} className="block">
                     <div className="flex items-center justify-between gap-2 text-xs text-stone-500">
                       <span className="font-mono">{product.code}</span>
                       <span>{product.brand}</span>
@@ -343,17 +380,34 @@ export default function CataloguePage() {
                     <p className="text-xs text-stone-600 mt-1">
                       {product.length_mm} × {product.width_mm} mm • {product.finish} • {product.thickness_mm} mm thick
                     </p>
-                  </div>
+                  </Link>
 
-                  <div className="pt-2 border-t border-stone-100 flex items-baseline justify-between">
-                    <span className="text-lg font-bold text-stone-900">
-                      {formatMoney(currency, product.price_per_m2)}
-                      <span className="text-xs font-normal text-stone-500"> /m²</span>
-                    </span>
-                    <span className="text-xs text-amber-700 font-medium">{product.tiles_per_box} tiles/box</span>
+                  <div className="pt-2 border-t border-stone-100 flex items-center justify-between gap-2">
+                    <div>
+                      <span className="text-lg font-bold text-stone-900">
+                        {formatMoney(currency, product.price_per_m2)}
+                        <span className="text-xs font-normal text-stone-500"> /m²</span>
+                      </span>
+                      <div className="text-[11px] text-amber-700 font-medium">
+                        {product.tiles_per_box} tiles/box
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => toggleCompare(product.code)}
+                      disabled={!isSelected && compareCodes.length >= 4}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition ${
+                        isSelected
+                          ? "bg-amber-600 text-white border-amber-600"
+                          : "bg-white text-stone-700 border-stone-300 hover:bg-stone-50 disabled:opacity-40"
+                      }`}
+                    >
+                      <GitCompare className="h-3.5 w-3.5" />
+                      {isSelected ? "Comparing" : "Compare"}
+                    </button>
                   </div>
                 </div>
-              </Link>
+              </div>
             );
           })}
         </div>

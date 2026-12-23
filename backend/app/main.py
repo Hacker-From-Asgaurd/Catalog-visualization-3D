@@ -6,7 +6,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
 from app.database import SessionLocal
-from app.rate_limit import admin_login_limiter, quotation_create_limiter
+from app.rate_limit import admin_login_limiter, calculator_preview_limiter, quotation_create_limiter
 from app.routers import admin, public
 from app.services.seed import ensure_admin_user, seed_demo_data
 
@@ -18,6 +18,9 @@ async def lifespan(_: FastAPI):
     admin_login_limiter.configure(settings.admin_login_rate_limit, settings.admin_login_rate_window_seconds)
     quotation_create_limiter.configure(
         settings.quotation_create_rate_limit, settings.quotation_create_rate_window_seconds
+    )
+    calculator_preview_limiter.configure(
+        settings.calculator_preview_rate_limit, settings.calculator_preview_rate_window_seconds
     )
 
     with SessionLocal() as db:

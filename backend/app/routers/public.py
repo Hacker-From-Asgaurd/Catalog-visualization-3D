@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session, selectinload
 from app.config import get_settings
 from app.database import get_db
 from app.models import (
+    LAYOUT_ORIGINS,
+    PATTERNS,
     TILE_TYPES,
     AdminSettings,
     Product,
@@ -18,10 +20,11 @@ from app.models import (
     QuoteSequenceCounter,
     quotation_number_seq,
 )
-from app.rate_limit import limit_quotation_create
+from app.rate_limit import limit_calculator_preview, limit_quotation_create
 from app.schemas import (
     CalculationPreviewResponse,
     CalculatorPreviewRequest,
+    ClippedTileOut,
     FilterFacetsResponse,
     OrientationComparisonOut,
     ProductListResponse,
@@ -68,9 +71,7 @@ def _next_quote_number(db: Session, prefix: str) -> str:
             seq_val = 1
         else:
             db.execute(
-                text(
-                    "UPDATE quote_sequence_counters SET last_val = last_val + 1 WHERE name = :name"
-                ),
+                text("UPDATE quote_sequence_counters SET last_val = last_val + 1 WHERE name = :name"),
                 {"name": "quotation_number_seq"},
             )
             db.expire(row)
@@ -100,12 +101,19 @@ def _to_preview_response(calc: QuotationCalculationResult, settings_row: AdminSe
                 product_id=s.product.id,
                 product_code=s.product.code,
                 product_name=s.product.name,
+                product_colour_hex=s.product.colour_hex,
+                product_finish=s.product.finish,
                 surface_type=s.surface_type,
                 label=s.label,
                 length_mm=s.length_mm,
                 width_mm=s.width_mm,
                 joint_mm=s.joint_mm,
-                selected_orientation=s.selected.orientation,
+                pattern=s.pattern,
+                direction=s.requested_direction,
+                selected_orientation=s.selected.resolved_direction,
+                layout_origin=s.layout_origin,
+                grout_color=s.grout_color,
+                wastage_pct=s.wastage_pct,
                 tile_a_mm=s.selected.tile_a_mm,
                 tile_b_mm=s.selected.tile_b_mm,
                 n_length=s.selected.n_length,
@@ -114,9 +122,21 @@ def _to_preview_response(calc: QuotationCalculationResult, settings_row: AdminSe
                 full_tiles=s.selected.full_tiles,
                 cut_tiles=s.selected.cut_tiles,
                 net_area_m2=s.net_area_m2,
+                clipped_tile_area_mm2=s.selected.clipped_tile_area_mm2,
+                net_surface_area_mm2=s.selected.net_surface_area_mm2,
                 openings=s.openings,
+                tiles=[
+                    ClippedTileOut(
+                        source_tile_id=t.source_tile_id,
+                        status=t.status,
+                        area_mm2=t.area_mm2,
+                        rings=t.rings,
+                        holes=t.holes,
+                    )
+                    for t in s.selected.tiles
+                ],
                 lengthwise_option=OrientationComparisonOut(
-                    orientation=s.lengthwise.orientation,
+                    orientation="lengthwise",
                     tile_a_mm=s.lengthwise.tile_a_mm,
                     tile_b_mm=s.lengthwise.tile_b_mm,
                     n_length=s.lengthwise.n_length,
@@ -126,7 +146,7 @@ def _to_preview_response(calc: QuotationCalculationResult, settings_row: AdminSe
                     cut_tiles=s.lengthwise.cut_tiles,
                 ),
                 rotated_option=OrientationComparisonOut(
-                    orientation=s.rotated.orientation,
+                    orientation="rotated",
                     tile_a_mm=s.rotated.tile_a_mm,
                     tile_b_mm=s.rotated.tile_b_mm,
                     n_length=s.rotated.n_length,
@@ -208,7 +228,14 @@ def serialize_quotation_public(quotation: Quotation) -> QuotationPublicOut:
                 "length_mm": s.length_mm,
                 "width_mm": s.width_mm,
                 "joint_mm": s.joint_mm,
+                "pattern": getattr(s, "pattern", None) or "straight",
+                "direction": getattr(s, "direction", None) or s.orientation,
                 "orientation": s.orientation,
+                "layout_origin": getattr(s, "layout_origin", None) or "bottom-left",
+                "grout_color": getattr(s, "grout_color", None),
+                "wastage_pct_snapshot": str(s.wastage_pct_snapshot)
+                if getattr(s, "wastage_pct_snapshot", None) is not None
+                else snap.get("wastage_pct"),
                 "openings": s.openings_json,
                 "tile_count_n": s.tile_count_n,
                 "full_tiles": s.full_tiles,
@@ -250,6 +277,15 @@ def health():
 def public_config(db: Session = Depends(get_db)):
     cfg = get_settings()
     row = db.scalar(select(AdminSettings).limit(1))
+    pattern_wastages: dict[str, Decimal | None] = {}
+    if row is not None:
+        pattern_wastages = {
+            "straight": Decimal(row.wastage_pct),
+            "diagonal": Decimal(row.wastage_diagonal_pct) if row.wastage_diagonal_pct is not None else None,
+            "brick": Decimal(row.wastage_brick_pct) if row.wastage_brick_pct is not None else None,
+            "herringbone": Decimal(row.wastage_herringbone_pct) if row.wastage_herringbone_pct is not None else None,
+            "chevron": Decimal(row.wastage_chevron_pct) if row.wastage_chevron_pct is not None else None,
+        }
     return PublicConfigResponse(
         showroom_name=row.showroom_name if row else "Tile Showroom",
         currency_symbol=row.currency_symbol if row else "₹",
@@ -257,8 +293,11 @@ def public_config(db: Session = Depends(get_db)):
         public_app_url=cfg.public_app_url,
         rates_configured=row is not None,
         default_wastage_pct=Decimal(row.wastage_pct) if row else None,
+        pattern_wastages=pattern_wastages,
         default_joint_mm=row.default_joint_mm if row else None,
         tile_types=list(TILE_TYPES),
+        patterns=list(PATTERNS),
+        layout_origins=list(LAYOUT_ORIGINS),
     )
 
 
@@ -363,8 +402,13 @@ def _load_products_map(db: Session, payload: CalculatorPreviewRequest) -> dict[i
     return {p.id: p for p in products}
 
 
-@router.post("/calculator/preview", response_model=CalculationPreviewResponse)
+@router.post(
+    "/calculator/preview",
+    response_model=CalculationPreviewResponse,
+    dependencies=[Depends(limit_calculator_preview)],
+)
 def preview_calculation(payload: CalculatorPreviewRequest, db: Session = Depends(get_db)):
+    cfg = get_settings()
     settings_row = _get_admin_settings_or_503(db)
     products_by_id = _load_products_map(db, payload)
     try:
@@ -376,6 +420,9 @@ def preview_calculation(payload: CalculatorPreviewRequest, db: Session = Depends
             include_grout=payload.include_grout,
             include_labour=payload.include_labour,
             include_transport=payload.include_transport,
+            max_surface_dimension_mm=cfg.max_surface_dimension_mm,
+            max_tiles_per_surface=cfg.max_tiles_per_surface,
+            max_total_tiles_per_request=cfg.max_total_tiles_per_request,
         )
     except CalculationError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
@@ -389,6 +436,7 @@ def preview_calculation(payload: CalculatorPreviewRequest, db: Session = Depends
     dependencies=[Depends(limit_quotation_create)],
 )
 def create_quotation(payload: QuotationCreateRequest, db: Session = Depends(get_db)):
+    cfg = get_settings()
     settings_row = _get_admin_settings_or_503(db)
     products_by_id = _load_products_map(db, payload)
     try:
@@ -400,6 +448,9 @@ def create_quotation(payload: QuotationCreateRequest, db: Session = Depends(get_
             include_grout=payload.include_grout,
             include_labour=payload.include_labour,
             include_transport=payload.include_transport,
+            max_surface_dimension_mm=cfg.max_surface_dimension_mm,
+            max_tiles_per_surface=cfg.max_tiles_per_surface,
+            max_total_tiles_per_request=cfg.max_total_tiles_per_request,
         )
     except CalculationError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
@@ -412,6 +463,10 @@ def create_quotation(payload: QuotationCreateRequest, db: Session = Depends(get_
         "currency_symbol": settings_row.currency_symbol,
         "quote_prefix": settings_row.quote_prefix,
         "wastage_pct": str(settings_row.wastage_pct),
+        "wastage_diagonal_pct": str(settings_row.wastage_diagonal_pct) if settings_row.wastage_diagonal_pct is not None else None,
+        "wastage_brick_pct": str(settings_row.wastage_brick_pct) if settings_row.wastage_brick_pct is not None else None,
+        "wastage_herringbone_pct": str(settings_row.wastage_herringbone_pct) if settings_row.wastage_herringbone_pct is not None else None,
+        "wastage_chevron_pct": str(settings_row.wastage_chevron_pct) if settings_row.wastage_chevron_pct is not None else None,
         "default_joint_mm": settings_row.default_joint_mm,
         "adhesive_kg_per_m2": str(settings_row.adhesive_kg_per_m2),
         "adhesive_pack_kg": str(settings_row.adhesive_pack_kg),
@@ -438,6 +493,7 @@ def create_quotation(payload: QuotationCreateRequest, db: Session = Depends(get_
                 "tiles_per_box": p.tiles_per_box,
                 "price_per_m2": str(p.price_per_m2),
                 "stock_boxes": p.stock_boxes,
+                "colour_hex": p.colour_hex,
             }
             for p in products_by_id.values()
         },
@@ -469,7 +525,12 @@ def create_quotation(payload: QuotationCreateRequest, db: Session = Depends(get_
                 length_mm=s.length_mm,
                 width_mm=s.width_mm,
                 joint_mm=s.joint_mm,
-                orientation=s.selected.orientation,
+                pattern=s.pattern,
+                direction=s.requested_direction,
+                orientation=s.selected.resolved_direction,
+                layout_origin=s.layout_origin,
+                grout_color=s.grout_color,
+                wastage_pct_snapshot=s.wastage_pct,
                 openings_json=[op.model_dump() for op in s.openings],
                 tile_count_n=s.selected.tile_count_n,
                 full_tiles=s.selected.full_tiles,

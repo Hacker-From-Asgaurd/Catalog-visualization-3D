@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.models import TILE_TYPES
+from app.models import LAYOUT_ORIGINS, PATTERNS, TILE_TYPES
 
 
 # ---------- Auth & Config ----------
@@ -26,8 +26,11 @@ class PublicConfigResponse(BaseModel):
     public_app_url: str
     rates_configured: bool
     default_wastage_pct: Decimal | None = None
+    pattern_wastages: dict[str, Decimal | None] = {}
     default_joint_mm: int | None = None
     tile_types: list[str] = list(TILE_TYPES)
+    patterns: list[str] = list(PATTERNS)
+    layout_origins: list[str] = list(LAYOUT_ORIGINS)
 
 
 # ---------- Products ----------
@@ -55,6 +58,7 @@ class ProductBase(BaseModel):
     tiles_per_box: int = Field(gt=0, le=500)
     price_per_m2: Decimal = Field(ge=Decimal("0"), max_digits=12, decimal_places=2)
     stock_boxes: int = Field(ge=0)
+    colour_hex: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
     description: str | None = None
 
     @field_validator("tile_type")
@@ -81,6 +85,7 @@ class ProductUpdate(BaseModel):
     tiles_per_box: int | None = Field(default=None, gt=0, le=500)
     price_per_m2: Decimal | None = Field(default=None, ge=Decimal("0"), max_digits=12, decimal_places=2)
     stock_boxes: int | None = Field(default=None, ge=0)
+    colour_hex: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
     description: str | None = None
     is_active: bool | None = None
 
@@ -141,6 +146,10 @@ class AdminSettingsSchema(BaseModel):
     quote_prefix: str = Field(min_length=1, max_length=16)
 
     wastage_pct: Decimal = Field(ge=Decimal("0"), le=Decimal("100"), max_digits=6, decimal_places=2)
+    wastage_diagonal_pct: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("100"), max_digits=6, decimal_places=2)
+    wastage_brick_pct: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("100"), max_digits=6, decimal_places=2)
+    wastage_herringbone_pct: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("100"), max_digits=6, decimal_places=2)
+    wastage_chevron_pct: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("100"), max_digits=6, decimal_places=2)
     default_joint_mm: int = Field(ge=0, le=50)
 
     adhesive_kg_per_m2: Decimal = Field(ge=Decimal("0"), max_digits=8, decimal_places=3)
@@ -168,10 +177,10 @@ class AdminSettingsSchema(BaseModel):
 class OpeningInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    width_mm: int = Field(gt=0, le=50000)
-    height_mm: int = Field(gt=0, le=50000)
-    offset_left_mm: int = Field(ge=0, le=50000)
-    offset_bottom_mm: int = Field(ge=0, le=50000)
+    width_mm: int = Field(gt=0, le=25000)
+    height_mm: int = Field(gt=0, le=25000)
+    offset_left_mm: int = Field(ge=0, le=25000)
+    offset_bottom_mm: int = Field(ge=0, le=25000)
 
 
 class SurfaceInput(BaseModel):
@@ -180,17 +189,21 @@ class SurfaceInput(BaseModel):
     product_id: int = Field(gt=0)
     surface_type: Literal["floor", "wall"]
     label: str = Field(default="Surface", min_length=1, max_length=120)
-    length_mm: int = Field(gt=0, le=100000)
-    width_mm: int = Field(gt=0, le=100000)
+    length_mm: int = Field(gt=0, le=25000)
+    width_mm: int = Field(gt=0, le=25000)
     joint_mm: int | None = Field(default=None, ge=0, le=50)
+    pattern: Literal["straight", "diagonal", "brick", "herringbone", "chevron"] = "straight"
     orientation: Literal["auto", "lengthwise", "rotated"] = "auto"
-    openings: list[OpeningInput] = Field(default_factory=list, max_length=50)
+    direction: Literal["auto", "lengthwise", "rotated"] | None = None
+    layout_origin: Literal["bottom-left", "center"] = "bottom-left"
+    grout_color: str = Field(default="#9CA3AF", pattern=r"^#[0-9A-Fa-f]{6}$")
+    openings: list[OpeningInput] = Field(default_factory=list, max_length=25)
 
 
 class CalculatorPreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    surfaces: list[SurfaceInput] = Field(min_length=1, max_length=30)
+    surfaces: list[SurfaceInput] = Field(min_length=1, max_length=12)
     include_adhesive: bool = True
     include_grout: bool = True
     include_labour: bool = True
@@ -216,16 +229,31 @@ class OrientationComparisonOut(BaseModel):
     cut_tiles: int
 
 
+class ClippedTileOut(BaseModel):
+    source_tile_id: int
+    status: Literal["full", "cut"]
+    area_mm2: float
+    rings: list[list[tuple[float, float]]]
+    holes: list[list[list[tuple[float, float]]]] = []
+
+
 class SurfaceCalculationOut(BaseModel):
     product_id: int
     product_code: str
     product_name: str
+    product_colour_hex: str | None = None
+    product_finish: str
     surface_type: Literal["floor", "wall"]
     label: str
     length_mm: int
     width_mm: int
     joint_mm: int
+    pattern: Literal["straight", "diagonal", "brick", "herringbone", "chevron"]
+    direction: Literal["auto", "lengthwise", "rotated"]
     selected_orientation: Literal["lengthwise", "rotated"]
+    layout_origin: Literal["bottom-left", "center"]
+    grout_color: str
+    wastage_pct: Decimal
     tile_a_mm: int
     tile_b_mm: int
     n_length: int
@@ -234,7 +262,10 @@ class SurfaceCalculationOut(BaseModel):
     full_tiles: int
     cut_tiles: int
     net_area_m2: Decimal
+    clipped_tile_area_mm2: float
+    net_surface_area_mm2: float
     openings: list[OpeningInput]
+    tiles: list[ClippedTileOut]
     lengthwise_option: OrientationComparisonOut
     rotated_option: OrientationComparisonOut
 

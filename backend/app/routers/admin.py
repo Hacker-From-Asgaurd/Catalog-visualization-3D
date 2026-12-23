@@ -236,6 +236,7 @@ async def admin_import_csv(
                 tiles_per_box=int(row["tiles_per_box"]),
                 price_per_m2=Decimal(str(row["price_per_m2"]).strip()),
                 stock_boxes=int(row["stock_boxes"]),
+                colour_hex=(row.get("colour_hex") or "").strip() or None,
                 description=(row.get("description") or "").strip() or None,
                 is_active=is_active,
             )

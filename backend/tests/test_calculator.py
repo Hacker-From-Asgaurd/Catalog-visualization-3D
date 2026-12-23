@@ -285,13 +285,13 @@ def test_item_5_opening_validation_and_positive_overlap_cut_rule(db_session, see
         include_labour=False,
         include_transport=False,
     )
-    # 3x2 grid = 6 tiles. Neither opening alone encloses any full 600x600 tile -> N=6.
-    # Row 0 tiles: col 0 [0,600] overlaps opening 1 -> cut; col 1 [600,1200] overlaps both -> cut;
-    # col 2 [1200,1800] touches opening 2 at x=1200 (0 overlap area) -> FULL!
-    # Row 1 tiles: all 3 tiles touch at y=600 (0 overlap area) -> FULL!
+    # 3x2 grid = 6 tiles. Union of the two touching openings covers [300, 1200] x [0, 600],
+    # leaving 0 mm2 on col 1 [600,1200] (dropped by > 1 mm2 rule) -> N=5.
+    # Row 0: col 0 [0,300] -> cut (1); col 2 [1200,1800] touches opening 2 at x=1200 (0 overlap area) -> FULL!
+    # Row 1: all 3 tiles touch at y=600 (0 overlap area) -> FULL!
     s = res.surfaces[0].selected
-    assert s.tile_count_n == 6
-    assert s.cut_tiles == 2
+    assert s.tile_count_n == 5
+    assert s.cut_tiles == 1
     assert s.full_tiles == 4
 
 

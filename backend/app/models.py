@@ -31,6 +31,19 @@ TILE_TYPES: tuple[str, ...] = (
     "large-format",
 )
 
+PATTERNS: tuple[str, ...] = (
+    "straight",
+    "diagonal",
+    "brick",
+    "herringbone",
+    "chevron",
+)
+
+LAYOUT_ORIGINS: tuple[str, ...] = (
+    "bottom-left",
+    "center",
+)
+
 JSONVariant = JSON().with_variant(JSONB(), "postgresql")
 
 
@@ -79,6 +92,7 @@ class Product(Base):
     tiles_per_box: Mapped[int] = mapped_column(Integer, nullable=False)
     price_per_m2: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     stock_boxes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    colour_hex: Mapped[str | None] = mapped_column(String(7), nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
@@ -115,6 +129,10 @@ class AdminSettings(Base):
     quote_prefix: Mapped[str] = mapped_column(String(16), nullable=False, default="QT")
 
     wastage_pct: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False)
+    wastage_diagonal_pct: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
+    wastage_brick_pct: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
+    wastage_herringbone_pct: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
+    wastage_chevron_pct: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
     default_joint_mm: Mapped[int] = mapped_column(Integer, nullable=False)
 
     adhesive_kg_per_m2: Mapped[Decimal] = mapped_column(Numeric(8, 3), nullable=False)
@@ -181,7 +199,14 @@ class QuotationSurface(Base):
     length_mm: Mapped[int] = mapped_column(Integer, nullable=False)
     width_mm: Mapped[int] = mapped_column(Integer, nullable=False)
     joint_mm: Mapped[int] = mapped_column(Integer, nullable=False)
-    orientation: Mapped[str] = mapped_column(String(16), nullable=False)  # lengthwise | rotated
+    pattern: Mapped[str] = mapped_column(String(24), nullable=False, default="straight", server_default="straight")
+    direction: Mapped[str] = mapped_column(String(16), nullable=False, default="auto", server_default="auto")
+    orientation: Mapped[str] = mapped_column(String(16), nullable=False)  # resolved: lengthwise | rotated
+    layout_origin: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="bottom-left", server_default="bottom-left"
+    )
+    grout_color: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    wastage_pct_snapshot: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
     openings_json: Mapped[list] = mapped_column(JSONVariant, nullable=False, default=list)
 
     tile_count_n: Mapped[int] = mapped_column(Integer, nullable=False)

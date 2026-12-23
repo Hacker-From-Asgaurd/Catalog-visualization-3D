@@ -128,7 +128,7 @@ export default function PublicQuotationPage() {
 
       {/* Surfaces Breakdown */}
       <div className="bg-white rounded-2xl border border-stone-200 p-4 sm:p-5 space-y-3">
-        <h2 className="font-semibold text-stone-900 text-sm sm:text-base">Surfaces (Straight Lay)</h2>
+        <h2 className="font-semibold text-stone-900 text-sm sm:text-base">Surfaces Breakdown</h2>
         <div className="divide-y divide-stone-100">
           {quote.surfaces.map((s) => (
             <div key={s.id} className="py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 text-xs sm:text-sm">
@@ -136,7 +136,8 @@ export default function PublicQuotationPage() {
                 <span className="font-medium text-stone-900">{s.label}</span>{" "}
                 <span className="text-stone-500 capitalize">({s.surface_type})</span>
                 <div className="text-xs text-stone-500">
-                  {s.length_mm} × {s.width_mm} mm • Joint {s.joint_mm} mm • {s.orientation}
+                  {s.length_mm} × {s.width_mm} mm • {s.pattern || "straight"} • {s.direction || s.orientation} (
+                  {s.orientation}) • origin: {s.layout_origin || "bottom-left"} • Joint {s.joint_mm} mm
                   {s.openings.length > 0 ? ` • ${s.openings.length} opening(s)` : ""}
                 </div>
               </div>

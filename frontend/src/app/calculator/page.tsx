@@ -2,7 +2,8 @@
 
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AlertTriangle, FileText, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, Box, FileText, Grid2X2, Plus, Printer, Trash2 } from "lucide-react";
+import { Room3DPreview } from "@/components/Room3DPreview";
 import { SurfaceGridPreview } from "@/components/SurfaceGridPreview";
 import {
   createQuotation,
@@ -11,12 +12,17 @@ import {
   listProducts,
   previewCalculation,
 } from "@/lib/api";
-import type {
-  CalculationPreview,
-  OpeningInput,
-  Product,
-  PublicConfig,
-  SurfaceInput,
+import {
+  GROUT_SWATCHES,
+  LAYOUT_ORIGINS,
+  PATTERNS,
+  type CalculationPreview,
+  type LayoutOriginType,
+  type OpeningInput,
+  type PatternType,
+  type Product,
+  type PublicConfig,
+  type SurfaceInput,
 } from "@/lib/types";
 
 interface SurfaceFormItem {
@@ -27,7 +33,10 @@ interface SurfaceFormItem {
   length_mm: number;
   width_mm: number;
   joint_mm: number;
+  pattern: PatternType;
   orientation: "auto" | "lengthwise" | "rotated";
+  layout_origin: LayoutOriginType;
+  grout_color: string;
   openings: OpeningInput[];
 }
 
@@ -35,10 +44,13 @@ function CalculatorContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const initialProductIdParam = searchParams.get("productId");
+  const noWebGLParam = searchParams.get("noWebGL") === "1";
 
   const [config, setConfig] = useState<PublicConfig | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [surfaces, setSurfaces] = useState<SurfaceFormItem[]>([]);
+  const [viewMode, setViewMode] = useState<"2d" | "3d">("2d");
+
   const [includeAdhesive, setIncludeAdhesive] = useState(true);
   const [includeGrout, setIncludeGrout] = useState(true);
   const [includeLabour, setIncludeLabour] = useState(true);
@@ -76,7 +88,10 @@ function CalculatorContent() {
               length_mm: 4000,
               width_mm: 3000,
               joint_mm: cfg.default_joint_mm ?? 2,
+              pattern: "straight",
               orientation: "auto",
+              layout_origin: "bottom-left",
+              grout_color: "#9CA3AF",
               openings: [],
             },
           ]);
@@ -102,7 +117,10 @@ function CalculatorContent() {
         length_mm: Number(s.length_mm),
         width_mm: Number(s.width_mm),
         joint_mm: Number(s.joint_mm),
+        pattern: s.pattern,
         orientation: s.orientation,
+        layout_origin: s.layout_origin,
+        grout_color: s.grout_color,
         openings: s.openings.map((o) => ({
           width_mm: Number(o.width_mm),
           height_mm: Number(o.height_mm),
@@ -149,14 +167,31 @@ function CalculatorContent() {
         length_mm: 3000,
         width_mm: type === "wall" ? 2400 : 3000,
         joint_mm: config?.default_joint_mm ?? 2,
+        pattern: "straight",
         orientation: "auto",
+        layout_origin: "bottom-left",
+        grout_color: "#9CA3AF",
         openings: [],
       },
     ]);
   };
 
   const updateSurface = (id: string, patch: Partial<SurfaceFormItem>) => {
-    setSurfaces((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+    setSurfaces((prev) =>
+      prev.map((s) => {
+        if (s.id !== id) return s;
+        const next = { ...s, ...patch };
+        const prod = products.find((p) => p.id === next.product_id);
+        if (
+          prod &&
+          prod.length_mm === prod.width_mm &&
+          (next.pattern === "brick" || next.pattern === "herringbone" || next.pattern === "chevron")
+        ) {
+          next.pattern = "straight";
+        }
+        return next;
+      })
+    );
   };
 
   const removeSurface = (id: string) => {
@@ -213,7 +248,10 @@ function CalculatorContent() {
         length_mm: Number(s.length_mm),
         width_mm: Number(s.width_mm),
         joint_mm: Number(s.joint_mm),
+        pattern: s.pattern,
         orientation: s.orientation,
+        layout_origin: s.layout_origin,
+        grout_color: s.grout_color,
         openings: s.openings.map((o) => ({
           width_mm: Number(o.width_mm),
           height_mm: Number(o.height_mm),
@@ -240,6 +278,7 @@ function CalculatorContent() {
   };
 
   const currency = config?.currency_symbol || "₹";
+  const hasChevron = surfaces.some((s) => s.pattern === "chevron");
 
   if (loadingInit) {
     return <div className="py-12 text-center text-sm text-stone-500">Loading calculator...</div>;
@@ -264,16 +303,78 @@ function CalculatorContent() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-xl sm:text-2xl font-bold text-stone-900">Straight-Lay Tile Calculator</h1>
-        <p className="text-xs sm:text-sm text-stone-500">
-          Enter surface dimensions in millimetres (mm). Offcuts are not reused; openings are excluded only when whole tiles lie inside.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-2 no-print">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-bold text-stone-900">Tile Layout &amp; 3D Room Calculator</h1>
+          <p className="text-xs sm:text-sm text-stone-500">
+            Configure dimensions (mm), pattern, grout colour, and direction. Offcuts are not reused.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => window.print()}
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-300 bg-white text-xs sm:text-sm font-medium text-stone-700 hover:bg-stone-100"
+        >
+          <Printer className="h-4 w-4" /> Print 2D Layout
+        </button>
       </div>
 
+      {hasChevron && (
+        <div className="rounded-xl bg-amber-50 border border-amber-300 px-3.5 py-2.5 text-xs sm:text-sm font-medium text-amber-900">
+          Chevron uses mitred pieces; one piece consumes one tile.
+        </div>
+      )}
+
+      {/* View Mode Switch (2D vs 3D Room) */}
+      {preview && (
+        <div className="bg-white rounded-2xl border border-stone-200 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 no-print">
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => setViewMode("2d")}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold ${
+                  viewMode === "2d"
+                    ? "bg-stone-900 text-white"
+                    : "bg-stone-100 text-stone-700 hover:bg-stone-200"
+                }`}
+              >
+                <Grid2X2 className="h-3.5 w-3.5" /> 2D Layout
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("3d")}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold ${
+                  viewMode === "3d"
+                    ? "bg-amber-600 text-white"
+                    : "bg-stone-100 text-stone-700 hover:bg-stone-200"
+                }`}
+              >
+                <Box className="h-3.5 w-3.5" /> 3D Room
+              </button>
+            </div>
+            <span className="text-[11px] text-stone-500">
+              Visual colour &amp; finish preview is approximate
+            </span>
+          </div>
+
+          {viewMode === "3d" ? (
+            <Room3DPreview surfaces={preview.surfaces} forceFallback={noWebGLParam} />
+          ) : (
+            <div className="space-y-3">
+              {preview.surfaces.map((surf, idx) => (
+                <SurfaceGridPreview key={`${surf.product_id}-${idx}`} surface={surf} />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Surfaces Builder */}
-      <div className="space-y-4">
+      <div className="space-y-4 no-print">
         {surfaces.map((s, sIdx) => {
+          const prod = products.find((p) => p.id === s.product_id);
+          const isSquare = prod ? prod.length_mm === prod.width_mm : false;
           const calcSurf = preview?.surfaces[sIdx];
           return (
             <div key={s.id} className="bg-white rounded-2xl border border-stone-200 p-4 space-y-3">
@@ -333,7 +434,26 @@ function CalculatorContent() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-stone-600 mb-1">Orientation</label>
+                  <label className="block text-xs font-medium text-stone-600 mb-1">Pattern</label>
+                  <select
+                    value={s.pattern}
+                    onChange={(e) => updateSurface(s.id, { pattern: e.target.value as PatternType })}
+                    className="w-full rounded-lg border border-stone-300 px-2.5 py-2 text-sm bg-white capitalize"
+                  >
+                    {PATTERNS.map((pt) => {
+                      const disabled =
+                        isSquare && (pt === "brick" || pt === "herringbone" || pt === "chevron");
+                      return (
+                        <option key={pt} value={pt} disabled={disabled}>
+                          {pt} {disabled ? "(rectangular tiles only)" : ""}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-stone-600 mb-1">Tile Direction</label>
                   <select
                     value={s.orientation}
                     onChange={(e) =>
@@ -350,10 +470,40 @@ function CalculatorContent() {
                 </div>
 
                 <div>
+                  <label className="block text-xs font-medium text-stone-600 mb-1">Layout Origin</label>
+                  <select
+                    value={s.layout_origin}
+                    onChange={(e) =>
+                      updateSurface(s.id, { layout_origin: e.target.value as LayoutOriginType })
+                    }
+                    className="w-full rounded-lg border border-stone-300 px-2.5 py-2 text-sm bg-white"
+                  >
+                    {LAYOUT_ORIGINS.map((org) => (
+                      <option key={org} value={org}>
+                        {org}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-stone-600 mb-1">Grout Joint g (mm)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="50"
+                    value={s.joint_mm}
+                    onChange={(e) => updateSurface(s.id, { joint_mm: Number(e.target.value) })}
+                    className="w-full rounded-lg border border-stone-300 px-2.5 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
                   <label className="block text-xs font-medium text-stone-600 mb-1">Length L (mm)</label>
                   <input
                     type="number"
                     min="1"
+                    max="25000"
                     value={s.length_mm}
                     onChange={(e) => updateSurface(s.id, { length_mm: Number(e.target.value) })}
                     className="w-full rounded-lg border border-stone-300 px-2.5 py-2 text-sm"
@@ -367,6 +517,7 @@ function CalculatorContent() {
                   <input
                     type="number"
                     min="1"
+                    max="25000"
                     value={s.width_mm}
                     onChange={(e) => updateSurface(s.id, { width_mm: Number(e.target.value) })}
                     className="w-full rounded-lg border border-stone-300 px-2.5 py-2 text-sm"
@@ -374,15 +525,30 @@ function CalculatorContent() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-stone-600 mb-1">Grout Joint g (mm)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    max="50"
-                    value={s.joint_mm}
-                    onChange={(e) => updateSurface(s.id, { joint_mm: Number(e.target.value) })}
-                    className="w-full rounded-lg border border-stone-300 px-2.5 py-2 text-sm"
-                  />
+                  <label className="block text-xs font-medium text-stone-600 mb-1">Grout Colour</label>
+                  <div className="flex items-center gap-1.5 pt-1">
+                    {GROUT_SWATCHES.map((sw) => (
+                      <button
+                        key={sw.hex}
+                        type="button"
+                        title={sw.name}
+                        onClick={() => updateSurface(s.id, { grout_color: sw.hex })}
+                        className={`w-6 h-6 rounded-full border-2 ${
+                          s.grout_color.toLowerCase() === sw.hex.toLowerCase()
+                            ? "border-amber-600 scale-110"
+                            : "border-stone-300"
+                        }`}
+                        style={{ backgroundColor: sw.hex }}
+                      />
+                    ))}
+                    <input
+                      type="color"
+                      value={s.grout_color}
+                      onChange={(e) => updateSurface(s.id, { grout_color: e.target.value })}
+                      className="w-7 h-7 rounded border border-stone-300 cursor-pointer"
+                      aria-label="Custom grout color"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -465,32 +631,30 @@ function CalculatorContent() {
                 ))}
               </div>
 
-              {/* Per-surface preview & orientation comparison */}
               {calcSurf && (
-                <div className="space-y-3 pt-2">
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs bg-stone-50 rounded-xl p-2.5 border border-stone-200">
-                    <div>
-                      <span className="text-stone-500 block">Selected</span>
-                      <span className="font-semibold capitalize">{calcSurf.selected_orientation}</span>
-                    </div>
-                    <div>
-                      <span className="text-stone-500 block">Tiles Needed (N)</span>
-                      <span className="font-semibold">
-                        {calcSurf.tile_count_n} ({calcSurf.full_tiles} full / {calcSurf.cut_tiles} cut)
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-stone-500 block">Lengthwise vs Rotated</span>
-                      <span className="font-semibold">
-                        {calcSurf.lengthwise_option.tile_count_n} vs {calcSurf.rotated_option.tile_count_n}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-stone-500 block">Net Area</span>
-                      <span className="font-semibold">{Number(calcSurf.net_area_m2).toFixed(2)} m²</span>
-                    </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs bg-stone-50 rounded-xl p-2.5 border border-stone-200">
+                  <div>
+                    <span className="text-stone-500 block">Pattern / Direction</span>
+                    <span className="font-semibold capitalize">
+                      {calcSurf.pattern} ({calcSurf.selected_orientation})
+                    </span>
                   </div>
-                  <SurfaceGridPreview surface={calcSurf} />
+                  <div>
+                    <span className="text-stone-500 block">Tiles Needed (N)</span>
+                    <span className="font-semibold">
+                      {calcSurf.tile_count_n} ({calcSurf.full_tiles} full / {calcSurf.cut_tiles} cut)
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-stone-500 block">Lengthwise vs Rotated</span>
+                    <span className="font-semibold">
+                      {calcSurf.lengthwise_option.tile_count_n} vs {calcSurf.rotated_option.tile_count_n}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-stone-500 block">Net Area (Wastage {calcSurf.wastage_pct}%)</span>
+                    <span className="font-semibold">{Number(calcSurf.net_area_m2).toFixed(2)} m²</span>
+                  </div>
                 </div>
               )}
             </div>
@@ -516,7 +680,7 @@ function CalculatorContent() {
       </div>
 
       {/* Options */}
-      <div className="bg-white rounded-2xl border border-stone-200 p-4 space-y-3">
+      <div className="bg-white rounded-2xl border border-stone-200 p-4 space-y-3 no-print">
         <h2 className="font-semibold text-stone-900 text-sm">Materials &amp; Services</h2>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
           <label className="flex items-center gap-2 cursor-pointer">
@@ -564,7 +728,7 @@ function CalculatorContent() {
 
       {/* Live Preview Summary */}
       {preview && (
-        <form onSubmit={handleSaveQuotation} className="bg-white rounded-2xl border border-stone-200 p-4 sm:p-5 space-y-4">
+        <form onSubmit={handleSaveQuotation} className="bg-white rounded-2xl border border-stone-200 p-4 sm:p-5 space-y-4 no-print">
           <div className="flex items-center justify-between">
             <h2 className="font-bold text-stone-900 text-base">
               Quotation Preview {calculating ? "(updating...)" : ""}
@@ -591,7 +755,6 @@ function CalculatorContent() {
             </div>
           )}
 
-          {/* Pooled boxes */}
           <div className="space-y-2">
             {preview.product_pools.map((pool) => (
               <div
@@ -610,7 +773,6 @@ function CalculatorContent() {
             ))}
           </div>
 
-          {/* Lines */}
           <div className="divide-y divide-stone-100 text-sm">
             {preview.lines.map((line, i) => (
               <div key={i} className="py-2 flex justify-between gap-3">
@@ -626,7 +788,6 @@ function CalculatorContent() {
             ))}
           </div>
 
-          {/* Customer fields */}
           <div className="border-t border-stone-200 pt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-stone-600 mb-1">Customer Name (optional)</label>

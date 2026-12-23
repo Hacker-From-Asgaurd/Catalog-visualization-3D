@@ -1,9 +1,16 @@
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
-from typing import Literal
 
 from app.models import AdminSettings, Product
 from app.schemas import OpeningInput, SurfaceInput
+from app.services.geometry import (
+    DirectionType,
+    GeometryLimitError,
+    LayoutOriginType,
+    PatternType,
+    SurfaceGeometryResult,
+    compute_surface_geometry,
+)
 
 PROVISIONAL_NOTICE = "Provisional, subject to site measurement and stock confirmation"
 
@@ -34,29 +41,38 @@ def round_area(value: Decimal) -> Decimal:
     return value.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
 
 
-@dataclass(frozen=True)
-class OrientationMetrics:
-    orientation: Literal["lengthwise", "rotated"]
-    tile_a_mm: int
-    tile_b_mm: int
-    n_length: int
-    n_width: int
-    tile_count_n: int
-    full_tiles: int
-    cut_tiles: int
+def get_pattern_wastage_pct(settings: AdminSettings, pattern: PatternType) -> Decimal:
+    mapping = {
+        "straight": settings.wastage_pct,
+        "diagonal": settings.wastage_diagonal_pct,
+        "brick": settings.wastage_brick_pct,
+        "herringbone": settings.wastage_herringbone_pct,
+        "chevron": settings.wastage_chevron_pct,
+    }
+    raw = mapping.get(pattern)
+    if raw is None:
+        raise CalculationError(
+            f"Wastage % for pattern '{pattern}' is not configured in Admin Settings."
+        )
+    return Decimal(raw)
 
 
 @dataclass(frozen=True)
 class SurfaceResult:
     product: Product
-    surface_type: Literal["floor", "wall"]
+    surface_type: str
     label: str
     length_mm: int
     width_mm: int
     joint_mm: int
-    selected: OrientationMetrics
-    lengthwise: OrientationMetrics
-    rotated: OrientationMetrics
+    pattern: PatternType
+    requested_direction: DirectionType
+    layout_origin: LayoutOriginType
+    grout_color: str
+    wastage_pct: Decimal
+    selected: SurfaceGeometryResult
+    lengthwise: SurfaceGeometryResult
+    rotated: SurfaceGeometryResult
     openings: list[OpeningInput]
     net_area_m2_exact: Decimal
     net_area_m2: Decimal
@@ -128,116 +144,45 @@ def validate_openings(length_mm: int, width_mm: int, openings: list[OpeningInput
         boxes.append((x0, y0, x1, y1))
 
 
-def evaluate_orientation(
-    length_mm: int,
-    width_mm: int,
-    joint_mm: int,
-    tile_a_mm: int,
-    tile_b_mm: int,
-    orientation: Literal["lengthwise", "rotated"],
-    openings: list[OpeningInput],
-) -> OrientationMetrics:
-    step_a = tile_a_mm + joint_mm
-    step_b = tile_b_mm + joint_mm
-    n_length = ceil_div(length_mm + joint_mm, step_a)
-    n_width = ceil_div(width_mm + joint_mm, step_b)
+def calculate_surface(
+    surface: SurfaceInput,
+    product: Product,
+    settings: AdminSettings,
+    *,
+    max_surface_dimension_mm: int = 25000,
+    max_tiles_per_surface: int = 2500,
+) -> SurfaceResult:
+    joint_mm = settings.default_joint_mm if surface.joint_mm is None else surface.joint_mm
+    requested_direction: DirectionType = surface.direction or surface.orientation
+    wastage_pct = get_pattern_wastage_pct(settings, surface.pattern)
 
-    if not openings:
-        tile_count_n = n_length * n_width
-        full_tiles = ((length_mm + joint_mm) // step_a) * ((width_mm + joint_mm) // step_b)
-        cut_tiles = tile_count_n - full_tiles
-        return OrientationMetrics(
-            orientation=orientation,
-            tile_a_mm=tile_a_mm,
-            tile_b_mm=tile_b_mm,
-            n_length=n_length,
-            n_width=n_width,
-            tile_count_n=tile_count_n,
-            full_tiles=full_tiles,
-            cut_tiles=cut_tiles,
+    validate_openings(surface.length_mm, surface.width_mm, surface.openings)
+    opening_tuples = [
+        (
+            op.offset_left_mm,
+            op.offset_bottom_mm,
+            op.offset_left_mm + op.width_mm,
+            op.offset_bottom_mm + op.height_mm,
         )
-
-    opening_boxes = [
-        (op.offset_left_mm, op.offset_bottom_mm, op.offset_left_mm + op.width_mm, op.offset_bottom_mm + op.height_mm)
-        for op in openings
+        for op in surface.openings
     ]
 
-    kept = 0
-    full = 0
-    for i in range(n_length):
-        tx0 = i * step_a
-        tx1 = tx0 + tile_a_mm
-        cx0 = tx0
-        cx1 = min(tx1, length_mm)
-        for j in range(n_width):
-            ty0 = j * step_b
-            ty1 = ty0 + tile_b_mm
-            cy0 = ty0
-            cy1 = min(ty1, width_mm)
-
-            # Remove only tiles lying entirely inside an opening.
-            inside_opening = any(
-                cx0 >= ox0 and cx1 <= ox1 and cy0 >= oy0 and cy1 <= oy1
-                for ox0, oy0, ox1, oy1 in opening_boxes
-            )
-            if inside_opening:
-                continue
-
-            kept += 1
-            fits_wall = (tx1 <= length_mm) and (ty1 <= width_mm)
-            if not fits_wall:
-                continue
-
-            # A tile is cut by an opening only if the overlap area is above zero.
-            cut_by_opening = any(
-                (min(cx1, ox1) - max(cx0, ox0)) > 0 and (min(cy1, oy1) - max(cy0, oy0)) > 0
-                for ox0, oy0, ox1, oy1 in opening_boxes
-            )
-            if not cut_by_opening:
-                full += 1
-
-    return OrientationMetrics(
-        orientation=orientation,
-        tile_a_mm=tile_a_mm,
-        tile_b_mm=tile_b_mm,
-        n_length=n_length,
-        n_width=n_width,
-        tile_count_n=kept,
-        full_tiles=full,
-        cut_tiles=kept - full,
-    )
-
-
-def calculate_surface(surface: SurfaceInput, product: Product, default_joint_mm: int) -> SurfaceResult:
-    joint_mm = default_joint_mm if surface.joint_mm is None else surface.joint_mm
-    validate_openings(surface.length_mm, surface.width_mm, surface.openings)
-
-    lengthwise = evaluate_orientation(
-        length_mm=surface.length_mm,
-        width_mm=surface.width_mm,
-        joint_mm=joint_mm,
-        tile_a_mm=product.length_mm,
-        tile_b_mm=product.width_mm,
-        orientation="lengthwise",
-        openings=surface.openings,
-    )
-    rotated = evaluate_orientation(
-        length_mm=surface.length_mm,
-        width_mm=surface.width_mm,
-        joint_mm=joint_mm,
-        tile_a_mm=product.width_mm,
-        tile_b_mm=product.length_mm,
-        orientation="rotated",
-        openings=surface.openings,
-    )
-
-    if surface.orientation == "lengthwise":
-        selected = lengthwise
-    elif surface.orientation == "rotated":
-        selected = rotated
-    else:
-        # Auto orientation picks the fewest tiles N per surface; on a tie, use lengthwise.
-        selected = rotated if rotated.tile_count_n < lengthwise.tile_count_n else lengthwise
+    try:
+        selected, lengthwise, rotated = compute_surface_geometry(
+            length_mm=surface.length_mm,
+            width_mm=surface.width_mm,
+            joint_mm=joint_mm,
+            product_length_mm=product.length_mm,
+            product_width_mm=product.width_mm,
+            pattern=surface.pattern,
+            direction=requested_direction,
+            layout_origin=surface.layout_origin,
+            openings=opening_tuples,
+            max_surface_dimension_mm=max_surface_dimension_mm,
+            max_tiles_per_surface=max_tiles_per_surface,
+        )
+    except GeometryLimitError as exc:
+        raise CalculationError(str(exc)) from exc
 
     opening_area_mm2 = sum(op.width_mm * op.height_mm for op in surface.openings)
     net_area_mm2 = surface.length_mm * surface.width_mm - opening_area_mm2
@@ -250,6 +195,11 @@ def calculate_surface(surface: SurfaceInput, product: Product, default_joint_mm:
         length_mm=surface.length_mm,
         width_mm=surface.width_mm,
         joint_mm=joint_mm,
+        pattern=surface.pattern,
+        requested_direction=requested_direction,
+        layout_origin=surface.layout_origin,
+        grout_color=surface.grout_color,
+        wastage_pct=wastage_pct,
         selected=selected,
         lengthwise=lengthwise,
         rotated=rotated,
@@ -267,28 +217,46 @@ def calculate_quotation(
     include_grout: bool,
     include_labour: bool,
     include_transport: bool,
+    *,
+    max_surface_dimension_mm: int = 25000,
+    max_tiles_per_surface: int = 2500,
+    max_total_tiles_per_request: int = 6000,
 ) -> QuotationCalculationResult:
     surface_results: list[SurfaceResult] = []
     surfaces_by_product: dict[int, list[SurfaceResult]] = {}
 
+    total_tiles_requested = 0
     for s_in in surface_inputs:
         product = products_by_id.get(s_in.product_id)
         if product is None or not product.is_active:
             raise CalculationError(f"Product {s_in.product_id} not found or inactive")
-        s_res = calculate_surface(s_in, product, settings.default_joint_mm)
+        s_res = calculate_surface(
+            s_in,
+            product,
+            settings,
+            max_surface_dimension_mm=max_surface_dimension_mm,
+            max_tiles_per_surface=max_tiles_per_surface,
+        )
+        total_tiles_requested += s_res.selected.tile_count_n
+        if total_tiles_requested > max_total_tiles_per_request:
+            raise CalculationError(
+                f"Total tile count across surfaces exceeds limit of {max_total_tiles_per_request} tiles"
+            )
         surface_results.append(s_res)
         surfaces_by_product.setdefault(product.id, []).append(s_res)
 
-    wastage_pct = Decimal(settings.wastage_pct)
     product_pools: list[ProductPoolResult] = []
     stock_warnings: list[dict] = []
     lines: list[LineItemResult] = []
 
-    # Pool tile count, wastage and box rounding per product across surfaces.
+    # Pool tile count, per-pattern wastage and box rounding per product across surfaces.
     for product_id, p_surfaces in surfaces_by_product.items():
         product = p_surfaces[0].product
         total_n = sum(s.selected.tile_count_n for s in p_surfaces)
-        required_exact = Decimal(total_n) * (Decimal("1") + wastage_pct / Decimal("100"))
+        required_exact = sum(
+            (Decimal(s.selected.tile_count_n) * (Decimal("1") + s.wastage_pct / Decimal("100")) for s in p_surfaces),
+            Decimal("0"),
+        )
         required_tiles = ceil_decimal(required_exact)
         boxes_required = ceil_div(required_tiles, product.tiles_per_box) if required_tiles > 0 else 0
         exceeds_stock = boxes_required > product.stock_boxes
@@ -299,10 +267,21 @@ def calculate_quotation(
         )
         billed_area_m2_rounded = round_area(billed_area_m2)
 
+        distinct_wastages = {s.wastage_pct for s in p_surfaces}
+        pool_wastage_pct = (
+            p_surfaces[0].wastage_pct
+            if len(distinct_wastages) == 1
+            else (((required_exact / Decimal(total_n)) - Decimal("1")) * Decimal("100")).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            if total_n > 0
+            else Decimal(settings.wastage_pct)
+        )
+
         pool = ProductPoolResult(
             product=product,
             total_n=total_n,
-            wastage_pct=wastage_pct,
+            wastage_pct=pool_wastage_pct,
             required_tiles=required_tiles,
             boxes_required=boxes_required,
             exceeds_stock=exceeds_stock,
@@ -331,14 +310,14 @@ def calculate_quotation(
         tax_pct = Decimal(settings.tile_tax_pct)
         raw_amount = billed_area_m2 * price_per_m2
         line_total = round_money(raw_amount * (Decimal("1") + tax_pct / Decimal("100")))
-        surface_labels = ", ".join(s.label for s in p_surfaces)
+        surface_labels = ", ".join(f"{s.label} ({s.pattern})" for s in p_surfaces)
 
         lines.append(
             LineItemResult(
                 line_type="tile",
                 description=(
                     f"{product.name} ({product.code}) — {product.length_mm}x{product.width_mm} mm "
-                    f"[{boxes_required} boxes, {total_n} tiles + {wastage_pct}% wastage = {required_tiles} tiles; "
+                    f"[{boxes_required} boxes, {total_n} tiles + {pool_wastage_pct}% wastage = {required_tiles} tiles; "
                     f"Surfaces: {surface_labels}]"
                 ),
                 product_id=product.id,
@@ -351,7 +330,7 @@ def calculate_quotation(
                 line_total=line_total,
                 meta_json={
                     "total_n": total_n,
-                    "wastage_pct": str(wastage_pct),
+                    "wastage_pct": str(pool_wastage_pct),
                     "required_tiles": required_tiles,
                     "tiles_per_box": product.tiles_per_box,
                     "boxes_required": boxes_required,

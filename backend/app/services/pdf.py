@@ -160,30 +160,33 @@ def generate_quotation_pdf(quotation: Quotation) -> bytes:
 
     # Surfaces table
     story.append(Spacer(1, 3 * mm))
-    story.append(Paragraph("Surfaces Breakdown (Straight Lay)", style_section))
+    story.append(Paragraph("Surfaces Breakdown", style_section))
     surf_data = [
         [
             Paragraph("<b>Surface</b>", style_cell_bold),
             Paragraph("<b>Size (mm)</b>", style_cell_bold),
-            Paragraph("<b>Joint</b>", style_cell_bold),
-            Paragraph("<b>Orient.</b>", style_cell_bold),
+            Paragraph("<b>Pattern / Dir.</b>", style_cell_bold),
+            Paragraph("<b>Origin / Joint</b>", style_cell_bold),
             Paragraph("<b>Tiles (Full / Cut)</b>", style_cell_bold),
             Paragraph("<b>Net m²</b>", style_cell_bold),
         ]
     ]
     for s in quotation.surfaces:
+        pattern = getattr(s, "pattern", None) or "straight"
+        direction = getattr(s, "direction", None) or s.orientation
+        origin = getattr(s, "layout_origin", None) or "bottom-left"
         surf_data.append(
             [
                 Paragraph(f"{s.label} ({s.surface_type})", style_cell),
                 Paragraph(f"{s.length_mm} × {s.width_mm}", style_cell),
-                Paragraph(f"{s.joint_mm} mm", style_cell),
-                Paragraph(s.orientation, style_cell),
+                Paragraph(f"{pattern} / {direction} ({s.orientation})", style_cell),
+                Paragraph(f"{origin} / {s.joint_mm} mm", style_cell),
                 Paragraph(f"{s.tile_count_n} ({s.full_tiles} / {s.cut_tiles})", style_cell),
                 Paragraph(f"{float(s.net_area_m2):.2f}", style_cell),
             ]
         )
 
-    surf_table = Table(surf_data, colWidths=[52 * mm, 34 * mm, 16 * mm, 24 * mm, 34 * mm, 22 * mm])
+    surf_table = Table(surf_data, colWidths=[44 * mm, 28 * mm, 36 * mm, 28 * mm, 28 * mm, 18 * mm])
     surf_table.setStyle(
         TableStyle(
             [

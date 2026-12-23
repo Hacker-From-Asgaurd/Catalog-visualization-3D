@@ -252,6 +252,10 @@ def seed_demo_data(db: Session) -> None:
                 currency_symbol="₹",
                 quote_prefix="QT",
                 wastage_pct=Decimal("5.00"),
+                wastage_diagonal_pct=Decimal("10.00"),
+                wastage_brick_pct=Decimal("8.00"),
+                wastage_herringbone_pct=Decimal("12.00"),
+                wastage_chevron_pct=Decimal("15.00"),
                 default_joint_mm=2,
                 adhesive_kg_per_m2=Decimal("4.500"),
                 adhesive_pack_kg=Decimal("20.00"),
@@ -275,6 +279,7 @@ def seed_demo_data(db: Session) -> None:
     if existing_products is None:
         for idx, item in enumerate(SAMPLE_PRODUCTS):
             item_data = {k: v for k, v in item.items() if k != "color"}
+            item_data["colour_hex"] = item["color"]
             product = Product(**item_data, is_active=True)
             db.add(product)
             db.flush()

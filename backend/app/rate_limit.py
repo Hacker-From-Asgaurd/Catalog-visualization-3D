@@ -51,6 +51,7 @@ def get_client_ip(request: Request) -> str:
 
 admin_login_limiter = SlidingWindowRateLimiter(10, 60, "admin login")
 quotation_create_limiter = SlidingWindowRateLimiter(20, 60, "quotation creation")
+calculator_preview_limiter = SlidingWindowRateLimiter(60, 60, "calculator preview")
 
 
 def limit_admin_login(request: Request) -> None:
@@ -59,3 +60,7 @@ def limit_admin_login(request: Request) -> None:
 
 def limit_quotation_create(request: Request) -> None:
     quotation_create_limiter.check(get_client_ip(request))
+
+
+def limit_calculator_preview(request: Request) -> None:
+    calculator_preview_limiter.check(get_client_ip(request))
