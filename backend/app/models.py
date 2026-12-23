@@ -1,0 +1,215 @@
+from datetime import datetime, timezone
+from decimal import Decimal
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    JSON,
+    Numeric,
+    Sequence,
+    String,
+    Text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+TILE_TYPES: tuple[str, ...] = (
+    "vitrified",
+    "double charge",
+    "GVT/PGVT",
+    "full body",
+    "ceramic",
+    "porcelain",
+    "wooden finish",
+    "parking",
+    "elevation",
+    "digital wall",
+    "designer/3D",
+    "marble-look",
+    "large-format",
+)
+
+JSONVariant = JSON().with_variant(JSONB(), "postgresql")
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+quotation_number_seq = Sequence("quotation_number_seq", start=1, increment=1, metadata=Base.metadata)
+
+
+class QuoteSequenceCounter(Base):
+    """Fallback counter row used only on dialects without native CREATE SEQUENCE (e.g. SQLite tests)."""
+
+    __tablename__ = "quote_sequence_counters"
+
+    name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    last_val: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class AdminUser(Base):
+    __tablename__ = "admin_users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class Product(Base):
+    __tablename__ = "products"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    code: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    brand: Mapped[str] = mapped_column(String(120), index=True, nullable=False)
+    tile_type: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    length_mm: Mapped[int] = mapped_column(Integer, nullable=False)
+    width_mm: Mapped[int] = mapped_column(Integer, nullable=False)
+    thickness_mm: Mapped[Decimal] = mapped_column(Numeric(4, 1), nullable=False)
+    finish: Mapped[str] = mapped_column(String(80), index=True, nullable=False)
+    tiles_per_box: Mapped[int] = mapped_column(Integer, nullable=False)
+    price_per_m2: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    stock_boxes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+    images: Mapped[list["ProductImage"]] = relationship(
+        back_populates="product",
+        cascade="all, delete-orphan",
+        order_by="ProductImage.sort_order, ProductImage.id",
+    )
+
+
+class ProductImage(Base):
+    __tablename__ = "product_images"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), index=True, nullable=False)
+    url: Mapped[str] = mapped_column(String(500), nullable=False)
+    alt_text: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    is_primary: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    product: Mapped["Product"] = relationship(back_populates="images")
+
+
+class AdminSettings(Base):
+    __tablename__ = "admin_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    showroom_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    currency_symbol: Mapped[str] = mapped_column(String(8), nullable=False, default="₹")
+    quote_prefix: Mapped[str] = mapped_column(String(16), nullable=False, default="QT")
+
+    wastage_pct: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False)
+    default_joint_mm: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    adhesive_kg_per_m2: Mapped[Decimal] = mapped_column(Numeric(8, 3), nullable=False)
+    adhesive_pack_kg: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False)
+    adhesive_price_per_pack: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+
+    grout_depth_mm: Mapped[int] = mapped_column(Integer, nullable=False)
+    grout_density_kg_dm3: Mapped[Decimal] = mapped_column(Numeric(6, 3), nullable=False)
+    grout_pack_kg: Mapped[Decimal] = mapped_column(Numeric(8, 2), nullable=False)
+    grout_price_per_pack: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+
+    labour_rate_per_m2: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    transport_flat_rate: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+
+    tile_tax_pct: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False)
+    adhesive_tax_pct: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False)
+    grout_tax_pct: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False)
+    labour_tax_pct: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False)
+    transport_tax_pct: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False)
+
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
+class Quotation(Base):
+    __tablename__ = "quotations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    quote_number: Mapped[str] = mapped_column(String(40), unique=True, index=True, nullable=False)
+    public_token: Mapped[str] = mapped_column(String(96), unique=True, index=True, nullable=False)
+
+    customer_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    customer_phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    settings_snapshot: Mapped[dict] = mapped_column(JSONVariant, nullable=False)
+    stock_warnings_json: Mapped[list] = mapped_column(JSONVariant, nullable=False, default=list)
+
+    subtotal_before_tax: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    total_discount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=Decimal("0.00"))
+    total_tax: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    grand_total: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    surfaces: Mapped[list["QuotationSurface"]] = relationship(
+        back_populates="quotation", cascade="all, delete-orphan", order_by="QuotationSurface.id"
+    )
+    lines: Mapped[list["QuotationLine"]] = relationship(
+        back_populates="quotation", cascade="all, delete-orphan", order_by="QuotationLine.id"
+    )
+
+
+class QuotationSurface(Base):
+    __tablename__ = "quotation_surfaces"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    quotation_id: Mapped[int] = mapped_column(ForeignKey("quotations.id", ondelete="CASCADE"), index=True, nullable=False)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="RESTRICT"), index=True, nullable=False)
+
+    surface_type: Mapped[str] = mapped_column(String(16), nullable=False)  # floor | wall
+    label: Mapped[str] = mapped_column(String(120), nullable=False)
+    length_mm: Mapped[int] = mapped_column(Integer, nullable=False)
+    width_mm: Mapped[int] = mapped_column(Integer, nullable=False)
+    joint_mm: Mapped[int] = mapped_column(Integer, nullable=False)
+    orientation: Mapped[str] = mapped_column(String(16), nullable=False)  # lengthwise | rotated
+    openings_json: Mapped[list] = mapped_column(JSONVariant, nullable=False, default=list)
+
+    tile_count_n: Mapped[int] = mapped_column(Integer, nullable=False)
+    full_tiles: Mapped[int] = mapped_column(Integer, nullable=False)
+    cut_tiles: Mapped[int] = mapped_column(Integer, nullable=False)
+    net_area_m2: Mapped[Decimal] = mapped_column(Numeric(12, 4), nullable=False)
+
+    quotation: Mapped["Quotation"] = relationship(back_populates="surfaces")
+    product: Mapped["Product"] = relationship()
+
+
+class QuotationLine(Base):
+    __tablename__ = "quotation_lines"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    quotation_id: Mapped[int] = mapped_column(ForeignKey("quotations.id", ondelete="CASCADE"), index=True, nullable=False)
+    product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id", ondelete="RESTRICT"), nullable=True)
+
+    line_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    description: Mapped[str] = mapped_column(String(300), nullable=False)
+    product_code_snapshot: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    quantity: Mapped[Decimal] = mapped_column(Numeric(12, 4), nullable=False)
+    unit: Mapped[str] = mapped_column(String(24), nullable=False)
+    unit_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    discount_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, default=Decimal("0.00"))
+    tax_pct: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False)
+    line_total: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    meta_json: Mapped[dict] = mapped_column(JSONVariant, nullable=False, default=dict)
+
+    quotation: Mapped["Quotation"] = relationship(back_populates="lines")

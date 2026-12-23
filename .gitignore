@@ -1,0 +1,31 @@
+# Secrets & environment
+.env
+.env.*
+!.env.example
+
+# Uploaded media
+uploads
+uploads/
+backend/uploads
+backend/uploads/
+
+# Python / virtualenvs / caches
+.venv/
+backend/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+
+# Node / Next.js
+node_modules/
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/tsconfig.tsbuildinfo
+frontend/next-env.d.ts
+
+# OS / IDE / scratch DBs
+.DS_Store
+Thumbs.db
+*.db

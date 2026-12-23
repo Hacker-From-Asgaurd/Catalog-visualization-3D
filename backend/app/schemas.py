@@ -1,0 +1,327 @@
+from datetime import datetime
+from decimal import Decimal
+from typing import Literal
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.models import TILE_TYPES
+
+
+# ---------- Auth & Config ----------
+
+
+class AdminLoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+
+
+class PublicConfigResponse(BaseModel):
+    showroom_name: str
+    currency_symbol: str
+    whatsapp_business_number: str
+    public_app_url: str
+    rates_configured: bool
+    default_wastage_pct: Decimal | None = None
+    default_joint_mm: int | None = None
+    tile_types: list[str] = list(TILE_TYPES)
+
+
+# ---------- Products ----------
+
+
+class ProductImageOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    url: str
+    alt_text: str | None = None
+    sort_order: int
+    is_primary: bool
+
+
+class ProductBase(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=200)
+    brand: str = Field(min_length=1, max_length=120)
+    tile_type: str
+    length_mm: int = Field(gt=0, le=10000)
+    width_mm: int = Field(gt=0, le=10000)
+    thickness_mm: Decimal = Field(gt=Decimal("0"), max_digits=4, decimal_places=1)
+    finish: str = Field(min_length=1, max_length=80)
+    tiles_per_box: int = Field(gt=0, le=500)
+    price_per_m2: Decimal = Field(ge=Decimal("0"), max_digits=12, decimal_places=2)
+    stock_boxes: int = Field(ge=0)
+    description: str | None = None
+
+    @field_validator("tile_type")
+    @classmethod
+    def validate_tile_type(cls, v: str) -> str:
+        if v not in TILE_TYPES:
+            raise ValueError(f"tile_type must be one of: {', '.join(TILE_TYPES)}")
+        return v
+
+
+class ProductCreate(ProductBase):
+    is_active: bool = True
+
+
+class ProductUpdate(BaseModel):
+    code: str | None = Field(default=None, min_length=1, max_length=64)
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    brand: str | None = Field(default=None, min_length=1, max_length=120)
+    tile_type: str | None = None
+    length_mm: int | None = Field(default=None, gt=0, le=10000)
+    width_mm: int | None = Field(default=None, gt=0, le=10000)
+    thickness_mm: Decimal | None = Field(default=None, gt=Decimal("0"), max_digits=4, decimal_places=1)
+    finish: str | None = Field(default=None, min_length=1, max_length=80)
+    tiles_per_box: int | None = Field(default=None, gt=0, le=500)
+    price_per_m2: Decimal | None = Field(default=None, ge=Decimal("0"), max_digits=12, decimal_places=2)
+    stock_boxes: int | None = Field(default=None, ge=0)
+    description: str | None = None
+    is_active: bool | None = None
+
+    @field_validator("tile_type")
+    @classmethod
+    def validate_tile_type(cls, v: str | None) -> str | None:
+        if v is not None and v not in TILE_TYPES:
+            raise ValueError(f"tile_type must be one of: {', '.join(TILE_TYPES)}")
+        return v
+
+
+class ProductOut(ProductBase):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+    images: list[ProductImageOut] = []
+
+
+class ProductListResponse(BaseModel):
+    items: list[ProductOut]
+    total: int
+    page: int
+    page_size: int
+
+
+class FilterFacetsResponse(BaseModel):
+    tile_types: list[str]
+    sizes: list[str]
+    finishes: list[str]
+    brands: list[str]
+    min_price: Decimal | None
+    max_price: Decimal | None
+
+
+class CSVImportError(BaseModel):
+    row: int
+    code: str | None = None
+    error: str
+
+
+class CSVImportResponse(BaseModel):
+    created: int
+    updated: int
+    errors: list[CSVImportError] = []
+
+
+# ---------- Admin Settings ----------
+
+
+class AdminSettingsSchema(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    showroom_name: str = Field(min_length=1, max_length=200)
+    currency_symbol: str = Field(min_length=1, max_length=8)
+    quote_prefix: str = Field(min_length=1, max_length=16)
+
+    wastage_pct: Decimal = Field(ge=Decimal("0"), le=Decimal("100"), max_digits=6, decimal_places=2)
+    default_joint_mm: int = Field(ge=0, le=50)
+
+    adhesive_kg_per_m2: Decimal = Field(ge=Decimal("0"), max_digits=8, decimal_places=3)
+    adhesive_pack_kg: Decimal = Field(gt=Decimal("0"), max_digits=8, decimal_places=2)
+    adhesive_price_per_pack: Decimal = Field(ge=Decimal("0"), max_digits=12, decimal_places=2)
+
+    grout_depth_mm: int = Field(ge=0, le=50)
+    grout_density_kg_dm3: Decimal = Field(ge=Decimal("0"), max_digits=6, decimal_places=3)
+    grout_pack_kg: Decimal = Field(gt=Decimal("0"), max_digits=8, decimal_places=2)
+    grout_price_per_pack: Decimal = Field(ge=Decimal("0"), max_digits=12, decimal_places=2)
+
+    labour_rate_per_m2: Decimal = Field(ge=Decimal("0"), max_digits=12, decimal_places=2)
+    transport_flat_rate: Decimal = Field(ge=Decimal("0"), max_digits=12, decimal_places=2)
+
+    tile_tax_pct: Decimal = Field(ge=Decimal("0"), le=Decimal("100"), max_digits=6, decimal_places=2)
+    adhesive_tax_pct: Decimal = Field(ge=Decimal("0"), le=Decimal("100"), max_digits=6, decimal_places=2)
+    grout_tax_pct: Decimal = Field(ge=Decimal("0"), le=Decimal("100"), max_digits=6, decimal_places=2)
+    labour_tax_pct: Decimal = Field(ge=Decimal("0"), le=Decimal("100"), max_digits=6, decimal_places=2)
+    transport_tax_pct: Decimal = Field(ge=Decimal("0"), le=Decimal("100"), max_digits=6, decimal_places=2)
+
+
+# ---------- Calculator & Quotations (Strict public inputs) ----------
+
+
+class OpeningInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    width_mm: int = Field(gt=0, le=50000)
+    height_mm: int = Field(gt=0, le=50000)
+    offset_left_mm: int = Field(ge=0, le=50000)
+    offset_bottom_mm: int = Field(ge=0, le=50000)
+
+
+class SurfaceInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    product_id: int = Field(gt=0)
+    surface_type: Literal["floor", "wall"]
+    label: str = Field(default="Surface", min_length=1, max_length=120)
+    length_mm: int = Field(gt=0, le=100000)
+    width_mm: int = Field(gt=0, le=100000)
+    joint_mm: int | None = Field(default=None, ge=0, le=50)
+    orientation: Literal["auto", "lengthwise", "rotated"] = "auto"
+    openings: list[OpeningInput] = Field(default_factory=list, max_length=50)
+
+
+class CalculatorPreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    surfaces: list[SurfaceInput] = Field(min_length=1, max_length=30)
+    include_adhesive: bool = True
+    include_grout: bool = True
+    include_labour: bool = True
+    include_transport: bool = False
+
+
+class QuotationCreateRequest(CalculatorPreviewRequest):
+    model_config = ConfigDict(extra="forbid")
+
+    customer_name: str | None = Field(default=None, max_length=200)
+    customer_phone: str | None = Field(default=None, max_length=40)
+    notes: str | None = Field(default=None, max_length=1000)
+
+
+class OrientationComparisonOut(BaseModel):
+    orientation: Literal["lengthwise", "rotated"]
+    tile_a_mm: int
+    tile_b_mm: int
+    n_length: int
+    n_width: int
+    tile_count_n: int
+    full_tiles: int
+    cut_tiles: int
+
+
+class SurfaceCalculationOut(BaseModel):
+    product_id: int
+    product_code: str
+    product_name: str
+    surface_type: Literal["floor", "wall"]
+    label: str
+    length_mm: int
+    width_mm: int
+    joint_mm: int
+    selected_orientation: Literal["lengthwise", "rotated"]
+    tile_a_mm: int
+    tile_b_mm: int
+    n_length: int
+    n_width: int
+    tile_count_n: int
+    full_tiles: int
+    cut_tiles: int
+    net_area_m2: Decimal
+    openings: list[OpeningInput]
+    lengthwise_option: OrientationComparisonOut
+    rotated_option: OrientationComparisonOut
+
+
+class ProductPoolSummaryOut(BaseModel):
+    product_id: int
+    product_code: str
+    product_name: str
+    total_n: int
+    wastage_pct: Decimal
+    required_tiles: int
+    tiles_per_box: int
+    boxes_required: int
+    stock_boxes: int
+    exceeds_stock: bool
+    billed_area_m2: Decimal
+    price_per_m2: Decimal
+
+
+class StockWarningOut(BaseModel):
+    product_id: int
+    product_code: str
+    product_name: str
+    boxes_required: int
+    stock_boxes: int
+    shortfall_boxes: int
+    message: str
+
+
+class QuotationLineOut(BaseModel):
+    line_type: str
+    description: str
+    product_id: int | None = None
+    product_code_snapshot: str | None = None
+    quantity: Decimal
+    unit: str
+    unit_price: Decimal
+    discount_amount: Decimal
+    tax_pct: Decimal
+    line_total: Decimal
+    meta_json: dict = {}
+
+
+class CalculationPreviewResponse(BaseModel):
+    provisional_notice: str
+    currency_symbol: str
+    wastage_pct: Decimal
+    surfaces: list[SurfaceCalculationOut]
+    product_pools: list[ProductPoolSummaryOut]
+    stock_warnings: list[StockWarningOut]
+    total_net_area_m2: Decimal
+    adhesive_kg: Decimal
+    adhesive_packs: int
+    grout_kg: Decimal
+    grout_packs: int
+    lines: list[QuotationLineOut]
+    subtotal_before_tax: Decimal
+    total_discount: Decimal
+    total_tax: Decimal
+    grand_total: Decimal
+
+
+class QuotationPublicOut(BaseModel):
+    quote_number: str
+    public_token: str
+    provisional_notice: str
+    showroom_name: str
+    currency_symbol: str
+    whatsapp_url: str
+    customer_name: str | None = None
+    customer_phone: str | None = None
+    notes: str | None = None
+    created_at: datetime
+    surfaces: list[dict]
+    lines: list[QuotationLineOut]
+    stock_warnings: list[StockWarningOut]
+    subtotal_before_tax: Decimal
+    total_discount: Decimal
+    total_tax: Decimal
+    grand_total: Decimal
+
+
+class QuotationAdminSummaryOut(BaseModel):
+    id: int
+    quote_number: str
+    public_token: str
+    customer_name: str | None = None
+    customer_phone: str | None = None
+    grand_total: Decimal
+    created_at: datetime

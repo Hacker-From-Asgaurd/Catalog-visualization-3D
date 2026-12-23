@@ -1,0 +1,215 @@
+import type {
+  AdminSettings,
+  CalculationPreview,
+  FilterFacets,
+  Product,
+  ProductListResponse,
+  PublicConfig,
+  QuotationAdminSummary,
+  QuotationPublic,
+  SurfaceInput,
+} from "./types";
+
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "";
+
+export function mediaUrl(path: string | null | undefined): string {
+  if (!path) return "";
+  if (path.startsWith("http://") || path.startsWith("https://")) return path;
+  return `${API_BASE}${path}`;
+}
+
+export function formatMoney(currency: string, amount: string | number): string {
+  const num = typeof amount === "string" ? parseFloat(amount) : amount;
+  if (Number.isNaN(num)) return `${currency}0.00`;
+  return `${currency}${num.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    let detail = `Request failed (${res.status})`;
+    try {
+      const data = await res.json();
+      if (data?.detail) {
+        detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
+      }
+    } catch {
+      // ignore json parse error
+    }
+    throw new Error(detail);
+  }
+  return res.json() as Promise<T>;
+}
+
+export function getPublicConfig(): Promise<PublicConfig> {
+  return apiFetch<PublicConfig>("/api/config");
+}
+
+export function getFilterFacets(): Promise<FilterFacets> {
+  return apiFetch<FilterFacets>("/api/products/filters");
+}
+
+export function listProducts(params: {
+  q?: string;
+  tile_type?: string;
+  size?: string;
+  finish?: string;
+  brand?: string;
+  min_price?: string;
+  max_price?: string;
+  in_stock?: boolean;
+  sort?: string;
+  page?: number;
+  page_size?: number;
+}): Promise<ProductListResponse> {
+  const sp = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== "") {
+      sp.set(k, String(v));
+    }
+  });
+  return apiFetch<ProductListResponse>(`/api/products?${sp.toString()}`);
+}
+
+export function getProduct(idOrCode: string): Promise<Product> {
+  return apiFetch<Product>(`/api/products/${encodeURIComponent(idOrCode)}`);
+}
+
+export function previewCalculation(payload: {
+  surfaces: SurfaceInput[];
+  include_adhesive: boolean;
+  include_grout: boolean;
+  include_labour: boolean;
+  include_transport: boolean;
+}): Promise<CalculationPreview> {
+  return apiFetch<CalculationPreview>("/api/calculator/preview", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function createQuotation(payload: {
+  surfaces: SurfaceInput[];
+  include_adhesive: boolean;
+  include_grout: boolean;
+  include_labour: boolean;
+  include_transport: boolean;
+  customer_name?: string;
+  customer_phone?: string;
+  notes?: string;
+}): Promise<QuotationPublic> {
+  return apiFetch<QuotationPublic>("/api/quotations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getQuotationByToken(token: string): Promise<QuotationPublic> {
+  return apiFetch<QuotationPublic>(`/api/quotations/${encodeURIComponent(token)}`);
+}
+
+export function quotationPdfUrl(token: string): string {
+  return `${API_BASE}/api/quotations/${encodeURIComponent(token)}/pdf`;
+}
+
+// ---------- Admin API ----------
+
+function authHeaders(token: string, extra?: Record<string, string>): Record<string, string> {
+  return {
+    Authorization: `Bearer ${token}`,
+    ...(extra || {}),
+  };
+}
+
+export function adminLogin(email: string, password: string): Promise<{ access_token: string; token_type: string }> {
+  return apiFetch("/api/admin/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password }),
+  });
+}
+
+export function adminListProducts(token: string, q?: string): Promise<ProductListResponse> {
+  const sp = new URLSearchParams({ include_inactive: "true", page_size: "200" });
+  if (q) sp.set("q", q);
+  return apiFetch(`/api/admin/products?${sp.toString()}`, {
+    headers: authHeaders(token),
+  });
+}
+
+export function adminCreateProduct(token: string, payload: Record<string, unknown>): Promise<Product> {
+  return apiFetch("/api/admin/products", {
+    method: "POST",
+    headers: authHeaders(token, { "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function adminUpdateProduct(
+  token: string,
+  productId: number,
+  payload: Record<string, unknown>
+): Promise<Product> {
+  return apiFetch(`/api/admin/products/${productId}`, {
+    method: "PUT",
+    headers: authHeaders(token, { "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function adminDeactivateProduct(token: string, productId: number): Promise<Product> {
+  return apiFetch(`/api/admin/products/${productId}`, {
+    method: "DELETE",
+    headers: authHeaders(token),
+  });
+}
+
+export async function adminUploadProductImage(token: string, productId: number, file: File): Promise<unknown> {
+  const form = new FormData();
+  form.append("file", file);
+  return apiFetch(`/api/admin/products/${productId}/images?is_primary=true`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: form,
+  });
+}
+
+export async function adminImportCsv(
+  token: string,
+  file: File
+): Promise<{ created: number; updated: number; errors: Array<{ row: number; code: string | null; error: string }> }> {
+  const form = new FormData();
+  form.append("file", file);
+  return apiFetch("/api/admin/products/import-csv", {
+    method: "POST",
+    headers: authHeaders(token),
+    body: form,
+  });
+}
+
+export function adminGetSettings(token: string): Promise<AdminSettings> {
+  return apiFetch("/api/admin/settings", {
+    headers: authHeaders(token),
+  });
+}
+
+export function adminSaveSettings(token: string, payload: AdminSettings): Promise<AdminSettings> {
+  return apiFetch("/api/admin/settings", {
+    method: "PUT",
+    headers: authHeaders(token, { "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function adminListQuotations(token: string, q?: string): Promise<QuotationAdminSummary[]> {
+  const sp = new URLSearchParams();
+  if (q) sp.set("q", q);
+  return apiFetch(`/api/admin/quotations?${sp.toString()}`, {
+    headers: authHeaders(token),
+  });
+}
