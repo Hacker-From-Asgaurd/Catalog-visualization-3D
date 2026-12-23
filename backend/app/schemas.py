@@ -31,6 +31,7 @@ class PublicConfigResponse(BaseModel):
     cutting_kerf_mm: int | None = None
     skirting_labour_rate_per_m: Decimal | None = None
     staircase_labour_rate_per_m2: Decimal | None = None
+    photo_retention_hours: int | None = None
     default_joint_mm: int | None = None
     tile_types: list[str] = list(TILE_TYPES)
     patterns: list[str] = list(PATTERNS)
@@ -199,6 +200,7 @@ class AdminSettingsSchema(BaseModel):
     grout_tax_pct: Decimal = Field(ge=Decimal("0"), le=Decimal("100"), max_digits=6, decimal_places=2)
     labour_tax_pct: Decimal = Field(ge=Decimal("0"), le=Decimal("100"), max_digits=6, decimal_places=2)
     transport_tax_pct: Decimal = Field(ge=Decimal("0"), le=Decimal("100"), max_digits=6, decimal_places=2)
+    photo_retention_hours: int | None = Field(default=None, ge=1, le=720)
 
 
 # ---------- Calculator & Quotations (Strict public inputs) ----------
@@ -659,3 +661,70 @@ class AdminDashboardOut(BaseModel):
     orders_by_status: list[OrderStatusSummaryOut]
     low_stock_products: list[InventoryProductOut]
     recent_movements: list[StockMovementOut]
+
+
+# ---------- Phase 4A: Room Photo Visualizer ----------
+
+
+class RoomPhotoUploadOut(BaseModel):
+    photo_token: str
+    width_px: int
+    height_px: int
+    mime_type: str
+    expires_at: datetime
+    retention_hours: int
+    approximate_notice: str = "Approximate visualization"
+
+
+class ClickPointInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    x: float = Field(ge=0.0, le=1.0)
+    y: float = Field(ge=0.0, le=1.0)
+    label: Literal[0, 1] = 1
+
+
+class SegmentSurfaceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    surface_type: Literal["floor", "wall"]
+    points: list[ClickPointInput] = Field(min_length=1, max_length=20)
+
+
+class SegmentSurfaceResponse(BaseModel):
+    photo_token: str
+    surface_type: Literal["floor", "wall"]
+    model_used: bool
+    model_id: str
+    model_version: str
+    original_license: str
+    onnx_export_license: str
+    fallback_reason: str | None = None
+    latency_ms: float
+    mask_png_base64: str | None = None
+    suggested_corners: list[tuple[float, float]]
+    approximate_notice: str = "Approximate visualization"
+
+
+class ValidateOverlayRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    product_id: int = Field(gt=0)
+    surface_type: Literal["floor", "wall"]
+    approximate_width_mm: float = Field(gt=0, le=100000)
+    approximate_length_mm: float = Field(gt=0, le=100000)
+    corners: list[tuple[float, float]] = Field(min_length=4, max_length=4)
+    tile_orientation: Literal["lengthwise", "rotated"] = "lengthwise"
+
+
+class ValidateOverlayResponse(BaseModel):
+    valid: bool
+    repeats_x: float
+    repeats_y: float
+    corners: list[tuple[float, float]]
+    approximate_notice: str = "Approximate visualization"
+    scaling_note: str = "Preview scale only — never used for measurements or quotations."
+
+
+class PurgePhotosResponse(BaseModel):
+    purged_count: int

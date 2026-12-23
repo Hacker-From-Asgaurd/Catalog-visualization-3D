@@ -276,6 +276,7 @@ def seed_demo_data(db: Session) -> None:
                 grout_tax_pct=Decimal("18.00"),
                 labour_tax_pct=Decimal("18.00"),
                 transport_tax_pct=Decimal("18.00"),
+                photo_retention_hours=24,
             )
         )
         db.commit()

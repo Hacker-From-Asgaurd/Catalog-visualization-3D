@@ -52,6 +52,8 @@ def get_client_ip(request: Request) -> str:
 admin_login_limiter = SlidingWindowRateLimiter(10, 60, "admin login")
 quotation_create_limiter = SlidingWindowRateLimiter(20, 60, "quotation creation")
 calculator_preview_limiter = SlidingWindowRateLimiter(60, 60, "calculator preview")
+photo_upload_limiter = SlidingWindowRateLimiter(20, 60, "room photo upload")
+segmentation_limiter = SlidingWindowRateLimiter(30, 60, "room segmentation")
 
 
 def limit_admin_login(request: Request) -> None:
@@ -64,3 +66,11 @@ def limit_quotation_create(request: Request) -> None:
 
 def limit_calculator_preview(request: Request) -> None:
     calculator_preview_limiter.check(get_client_ip(request))
+
+
+def limit_photo_upload(request: Request) -> None:
+    photo_upload_limiter.check(get_client_ip(request))
+
+
+def limit_segmentation(request: Request) -> None:
+    segmentation_limiter.check(get_client_ip(request))

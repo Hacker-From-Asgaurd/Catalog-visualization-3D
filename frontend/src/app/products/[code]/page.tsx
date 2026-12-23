@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, Calculator, PackageCheck, PackageX } from "lucide-react";
+import { ArrowLeft, Calculator, Camera, PackageCheck, PackageX } from "lucide-react";
 import { formatMoney, getProduct, getPublicConfig, mediaUrl } from "@/lib/api";
 import type { Product, PublicConfig } from "@/lib/types";
 
@@ -171,13 +171,22 @@ export default function ProductDetailPage() {
             </div>
           </div>
 
-          <Link
-            href={`/calculator?productId=${product.id}`}
-            className="w-full py-3.5 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-semibold text-center flex items-center justify-center gap-2 shadow-xs transition"
-          >
-            <Calculator className="h-5 w-5" />
-            Calculate &amp; Quote This Tile
-          </Link>
+          <div className="space-y-2">
+            <Link
+              href={`/calculator?productId=${product.id}`}
+              className="w-full py-3.5 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-semibold text-center flex items-center justify-center gap-2 shadow-xs transition"
+            >
+              <Calculator className="h-5 w-5" />
+              Calculate &amp; Quote This Tile
+            </Link>
+            <Link
+              href={`/visualizer?productId=${product.id}`}
+              className="w-full py-3 px-4 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-stone-800 font-semibold text-sm text-center flex items-center justify-center gap-2 transition"
+            >
+              <Camera className="h-4 w-4" />
+              Visualize in Room Photo
+            </Link>
+          </div>
         </div>
       </div>
     </div>

@@ -3,11 +3,15 @@
 .env.*
 !.env.example
 
-# Uploaded media
+# Uploaded media & private room photos / model weights / eval datasets
 uploads
 uploads/
 backend/uploads
 backend/uploads/
+private_uploads/
+backend/private_uploads/
+backend/models/
+backend/eval_data/
 
 # Python / virtualenvs / caches
 .venv/

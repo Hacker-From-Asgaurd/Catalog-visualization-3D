@@ -34,12 +34,16 @@ services:
       PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://localhost:3000}
       SEED_DEMO: ${SEED_DEMO:-false}
       UPLOAD_DIR: /app/uploads
+      PRIVATE_ROOM_UPLOAD_DIR: /app/private_uploads
       MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-5242880}
+      MAX_PHOTO_UPLOAD_BYTES: ${MAX_PHOTO_UPLOAD_BYTES:-10485760}
+      SEGMENTATION_ENABLED: ${SEGMENTATION_ENABLED:-true}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
     ports:
       - "8000:8000"
     volumes:
       - uploads_data:/app/uploads
+      - private_uploads_data:/app/private_uploads
 
   frontend:
     build:
@@ -58,3 +62,4 @@ services:
 volumes:
   pgdata:
   uploads_data:
+  private_uploads_data:

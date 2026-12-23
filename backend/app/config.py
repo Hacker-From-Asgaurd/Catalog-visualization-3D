@@ -51,7 +51,17 @@ class Settings(BaseSettings):
     seed_demo: bool = False
 
     upload_dir: str = str(Path(__file__).resolve().parent.parent / "uploads")
+    private_room_upload_dir: str = str(Path(__file__).resolve().parent.parent / "private_uploads")
     max_upload_bytes: int = 5 * 1024 * 1024  # 5 MB
+    max_photo_upload_bytes: int = 10 * 1024 * 1024  # 10 MB
+    max_photo_dimension_px: int = 6000
+    max_photo_pixels: int = 25_000_000
+    photo_purge_interval_seconds: int = 1800
+
+    segmentation_enabled: bool = True
+    segmentation_model_dir: str = str(
+        Path(__file__).resolve().parent.parent / "models" / "sam2.1-hiera-tiny-ONNX"
+    )
 
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
@@ -61,6 +71,10 @@ class Settings(BaseSettings):
     quotation_create_rate_window_seconds: int = 60
     calculator_preview_rate_limit: int = 60
     calculator_preview_rate_window_seconds: int = 60
+    photo_upload_rate_limit: int = 20
+    photo_upload_rate_window_seconds: int = 60
+    segmentation_rate_limit: int = 30
+    segmentation_rate_window_seconds: int = 60
 
     max_surface_dimension_mm: int = 25000
     max_tiles_per_surface: int = 2500

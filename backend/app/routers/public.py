@@ -340,6 +340,7 @@ def public_config(db: Session = Depends(get_db)):
         staircase_labour_rate_per_m2=Decimal(row.staircase_labour_rate_per_m2)
         if row and row.staircase_labour_rate_per_m2 is not None
         else None,
+        photo_retention_hours=row.photo_retention_hours if row else None,
         default_joint_mm=row.default_joint_mm if row else None,
         tile_types=list(TILE_TYPES),
         patterns=list(PATTERNS),

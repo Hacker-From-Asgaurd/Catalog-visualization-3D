@@ -205,6 +205,7 @@ class AdminSettings(Base):
     grout_tax_pct: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False)
     labour_tax_pct: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False)
     transport_tax_pct: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False)
+    photo_retention_hours: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
@@ -429,3 +430,19 @@ def _prevent_movement_update(mapper, connection, target):  # noqa: ARG001
 @event.listens_for(StockMovement, "before_delete")
 def _prevent_movement_delete(mapper, connection, target):  # noqa: ARG001
     raise ValueError("stock_movements is append-only; DELETE is not allowed")
+
+
+class RoomPhoto(Base):
+    __tablename__ = "room_photos"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    photo_token: Mapped[str] = mapped_column(String(96), unique=True, index=True, nullable=False)
+    file_path: Mapped[str] = mapped_column(String(500), nullable=False)
+    embedding_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    mask_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    mime_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    width_px: Mapped[int] = mapped_column(Integer, nullable=False)
+    height_px: Mapped[int] = mapped_column(Integer, nullable=False)
+    consent_accepted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

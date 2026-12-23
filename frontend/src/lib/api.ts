@@ -12,8 +12,11 @@ import type {
   QuotationAdminSummary,
   QuotationPublic,
   RoomInput,
+  RoomPhotoUploadOut,
+  SegmentSurfaceOut,
   StockMovement,
   SurfaceInput,
+  ValidateOverlayOut,
 } from "./types";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "";
@@ -326,4 +329,65 @@ export function adminListInventoryMovements(
   if (params?.movement_type) sp.set("movement_type", params.movement_type);
   if (params?.limit) sp.set("limit", String(params.limit));
   return apiFetch(`/api/admin/inventory/movements?${sp.toString()}`, { headers: authHeaders(token) });
+}
+
+export function adminPurgeExpiredPhotos(token: string): Promise<{ purged_count: number }> {
+  return apiFetch("/api/admin/visualizer/purge-expired", {
+    method: "POST",
+    headers: authHeaders(token),
+  });
+}
+
+// ---------- Phase 4A: Room Photo Visualizer ----------
+
+export async function uploadRoomPhoto(file: File, consentAccepted: boolean): Promise<RoomPhotoUploadOut> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("consent_accepted", consentAccepted ? "true" : "false");
+  return apiFetch<RoomPhotoUploadOut>("/api/visualizer/photos", {
+    method: "POST",
+    body: form,
+  });
+}
+
+export function roomPhotoUrl(photoToken: string): string {
+  return `${API_BASE}/api/visualizer/photos/${encodeURIComponent(photoToken)}`;
+}
+
+export function deleteRoomPhoto(photoToken: string): Promise<{ deleted: boolean }> {
+  return apiFetch(`/api/visualizer/photos/${encodeURIComponent(photoToken)}`, {
+    method: "DELETE",
+  });
+}
+
+export function segmentRoomPhoto(
+  photoToken: string,
+  payload: { surface_type: "floor" | "wall"; points: Array<{ x: number; y: number; label: 0 | 1 }> }
+): Promise<SegmentSurfaceOut> {
+  return apiFetch<SegmentSurfaceOut>(`/api/visualizer/photos/${encodeURIComponent(photoToken)}/segment`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function validateVisualizerOverlay(
+  photoToken: string,
+  payload: {
+    product_id: number;
+    surface_type: "floor" | "wall";
+    approximate_width_mm: number;
+    approximate_length_mm: number;
+    corners: Array<[number, number]>;
+    tile_orientation: "lengthwise" | "rotated";
+  }
+): Promise<ValidateOverlayOut> {
+  return apiFetch<ValidateOverlayOut>(
+    `/api/visualizer/photos/${encodeURIComponent(photoToken)}/validate-overlay`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }
+  );
 }

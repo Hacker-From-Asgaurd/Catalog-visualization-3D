@@ -17,6 +17,7 @@ _TMP_DIR = tempfile.mkdtemp(prefix="tiles_test_")
 _TEST_DB_URL = os.environ.get("TEST_DATABASE_URL", "").strip()
 os.environ["DATABASE_URL"] = _TEST_DB_URL or "sqlite://"
 os.environ["UPLOAD_DIR"] = str(Path(_TMP_DIR) / "uploads")
+os.environ["PRIVATE_ROOM_UPLOAD_DIR"] = str(Path(_TMP_DIR) / "private_uploads")
 os.environ["SEED_DEMO"] = "false"
 os.environ["WHATSAPP_BUSINESS_NUMBER"] = "919876543210"
 os.environ["PUBLIC_APP_URL"] = "https://showroom.example.com"
@@ -31,7 +32,13 @@ from app.auth import hash_password
 from app.database import get_db
 from app.main import create_app
 from app.models import AdminSettings, AdminUser, Base, Product
-from app.rate_limit import admin_login_limiter, calculator_preview_limiter, quotation_create_limiter
+from app.rate_limit import (
+    admin_login_limiter,
+    calculator_preview_limiter,
+    photo_upload_limiter,
+    quotation_create_limiter,
+    segmentation_limiter,
+)
 
 
 _BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -96,9 +103,13 @@ def client(db_engine, db_session, monkeypatch) -> Generator[TestClient, None, No
     admin_login_limiter.reset()
     quotation_create_limiter.reset()
     calculator_preview_limiter.reset()
+    photo_upload_limiter.reset()
+    segmentation_limiter.reset()
     admin_login_limiter.configure(10, 60)
     quotation_create_limiter.configure(20, 60)
     calculator_preview_limiter.configure(60, 60)
+    photo_upload_limiter.configure(20, 60)
+    segmentation_limiter.configure(30, 60)
 
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=db_engine)
     monkeypatch.setattr(main_module, "SessionLocal", TestingSessionLocal)

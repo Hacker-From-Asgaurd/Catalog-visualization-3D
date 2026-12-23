@@ -22,6 +22,7 @@ import {
   adminListProducts,
   adminListQuotations,
   adminLogin,
+  adminPurgeExpiredPhotos,
   adminSaveSettings,
   adminUpdateProduct,
   adminUploadProductImage,
@@ -67,6 +68,7 @@ const DEFAULT_SETTINGS_FORM: AdminSettings = {
   grout_tax_pct: "18.00",
   labour_tax_pct: "18.00",
   transport_tax_pct: "18.00",
+  photo_retention_hours: null,
 };
 
 type AdminTab = "dashboard" | "orders" | "inventory" | "products" | "settings" | "quotations";
@@ -1101,6 +1103,7 @@ export default function AdminPage() {
                 ["grout_tax_pct", "Grout Tax (%)", "number", true],
                 ["labour_tax_pct", "Labour Tax (%)", "number", true],
                 ["transport_tax_pct", "Transport Tax (%)", "number", true],
+                ["photo_retention_hours", "Room Photo Retention (hours)", "number", false],
               ] as const
             ).map(([key, label, type, isRequired]) => (
               <div key={key}>
@@ -1110,14 +1113,17 @@ export default function AdminPage() {
                   step={type === "number" ? "any" : undefined}
                   required={isRequired}
                   placeholder={!isRequired ? "Unset" : undefined}
-                  value={settingsForm[key] === null ? "" : String(settingsForm[key])}
+                  value={settingsForm[key] === null || settingsForm[key] === undefined ? "" : String(settingsForm[key])}
                   onChange={(e) =>
                     setSettingsForm({
                       ...settingsForm,
                       [key]:
                         e.target.value === "" && !isRequired
                           ? null
-                          : key === "default_joint_mm" || key === "grout_depth_mm" || key === "cutting_kerf_mm"
+                          : key === "default_joint_mm" ||
+                            key === "grout_depth_mm" ||
+                            key === "cutting_kerf_mm" ||
+                            key === "photo_retention_hours"
                           ? Number(e.target.value)
                           : e.target.value,
                     })
@@ -1127,12 +1133,25 @@ export default function AdminPage() {
               </div>
             ))}
           </div>
-          <button
-            type="submit"
-            className="px-5 py-2.5 rounded-xl bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700"
-          >
-            Save Settings
-          </button>
+          <div className="flex flex-wrap gap-3 items-center">
+            <button
+              type="submit"
+              className="px-5 py-2.5 rounded-xl bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700"
+            >
+              Save Settings
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                if (!token) return;
+                const res = await adminPurgeExpiredPhotos(token);
+                setStatusMsg(`Purged ${res.purged_count} expired room photo(s).`);
+              }}
+              className="px-4 py-2.5 rounded-xl border border-stone-300 bg-white text-stone-800 text-sm font-medium hover:bg-stone-50"
+            >
+              Purge Expired Room Photos
+            </button>
+          </div>
         </form>
       )}
 

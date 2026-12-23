@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Calculator, GitCompare, Grid3X3, ShieldCheck } from "lucide-react";
+import { Calculator, Camera, GitCompare, Grid3X3, ShieldCheck } from "lucide-react";
 
 const NAV_ITEMS = [
   { href: "/", label: "Catalogue", icon: Grid3X3 },
   { href: "/calculator", label: "Calculator", icon: Calculator },
+  { href: "/visualizer", label: "Visualizer", icon: Camera },
   { href: "/compare", label: "Compare", icon: GitCompare },
   { href: "/admin", label: "Admin", icon: ShieldCheck },
 ];
@@ -54,7 +55,7 @@ export function Navbar() {
             <Link
               key={item.href}
               href={item.href}
-              className={`flex flex-col items-center gap-0.5 px-3 py-1 rounded-lg text-xs font-medium ${
+              className={`flex flex-col items-center gap-0.5 px-1.5 py-1 rounded-lg text-[11px] font-medium ${
                 active ? "text-amber-700" : "text-stone-500"
               }`}
             >

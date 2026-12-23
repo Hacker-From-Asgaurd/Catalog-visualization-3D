@@ -96,6 +96,7 @@ export interface PublicConfig {
   cutting_kerf_mm: number | null;
   skirting_labour_rate_per_m: string | null;
   staircase_labour_rate_per_m2: string | null;
+  photo_retention_hours?: number | null;
   default_joint_mm: number | null;
   tile_types: string[];
   patterns: PatternType[];
@@ -406,6 +407,7 @@ export interface AdminSettings {
   grout_tax_pct: string;
   labour_tax_pct: string;
   transport_tax_pct: string;
+  photo_retention_hours?: number | null;
 }
 
 export interface QuotationAdminSummary {
@@ -528,4 +530,44 @@ export interface AdminDashboard {
   orders_by_status: OrderStatusSummary[];
   low_stock_products: InventoryProduct[];
   recent_movements: StockMovement[];
+}
+
+export interface RoomPhotoUploadOut {
+  photo_token: string;
+  width_px: number;
+  height_px: number;
+  mime_type: string;
+  expires_at: string;
+  retention_hours: number;
+  approximate_notice: string;
+}
+
+export interface ClickPointInput {
+  x: number;
+  y: number;
+  label: 0 | 1;
+}
+
+export interface SegmentSurfaceOut {
+  photo_token: string;
+  surface_type: "floor" | "wall";
+  model_used: boolean;
+  model_id: string;
+  model_version: string;
+  original_license: string;
+  onnx_export_license: string;
+  fallback_reason: string | null;
+  latency_ms: number;
+  mask_png_base64: string | null;
+  suggested_corners: Array<[number, number]>;
+  approximate_notice: string;
+}
+
+export interface ValidateOverlayOut {
+  valid: boolean;
+  repeats_x: number;
+  repeats_y: number;
+  corners: Array<[number, number]>;
+  approximate_notice: string;
+  scaling_note: string;
 }
