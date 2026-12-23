@@ -11,11 +11,13 @@ from app.database import get_db
 from app.models import (
     LAYOUT_ORIGINS,
     PATTERNS,
+    ROOM_TYPES,
     TILE_TYPES,
     AdminSettings,
     Product,
     Quotation,
     QuotationLine,
+    QuotationRoom,
     QuotationSurface,
     QuoteSequenceCounter,
     quotation_number_seq,
@@ -34,6 +36,7 @@ from app.schemas import (
     QuotationCreateRequest,
     QuotationLineOut,
     QuotationPublicOut,
+    RoomSubtotalOut,
     StockWarningOut,
     SurfaceCalculationOut,
 )
@@ -91,13 +94,53 @@ def build_whatsapp_url(quote_number: str, public_token: str, currency: str, gran
     return f"https://wa.me/{phone}?text={quote(message)}"
 
 
+def _serialize_line(l) -> QuotationLineOut:
+    is_proj = getattr(l, "is_project_level", None)
+    if is_proj is None:
+        is_proj = l.line_type in {"adhesive", "grout", "transport"}
+    return QuotationLineOut(
+        line_type=l.line_type,
+        description=l.description,
+        product_id=l.product_id,
+        product_code_snapshot=l.product_code_snapshot,
+        quantity=Decimal(l.quantity),
+        unit=l.unit,
+        unit_price=Decimal(l.unit_price),
+        discount_amount=Decimal(l.discount_amount),
+        tax_pct=Decimal(l.tax_pct),
+        line_total=Decimal(l.line_total),
+        is_project_level=bool(is_proj),
+        meta_json=l.meta_json or {},
+    )
+
+
 def _to_preview_response(calc: QuotationCalculationResult, settings_row: AdminSettings) -> CalculationPreviewResponse:
     return CalculationPreviewResponse(
         provisional_notice=PROVISIONAL_NOTICE,
         currency_symbol=settings_row.currency_symbol,
         wastage_pct=Decimal(settings_row.wastage_pct),
+        rooms=[
+            RoomSubtotalOut(
+                room_index=r.room_index,
+                name=r.name,
+                room_type=r.room_type,
+                net_area_m2=r.net_area_m2,
+                tile_count_n=r.tile_count_n,
+                tile_share_total=r.tile_share_total,
+                labour_total=r.labour_total,
+                subtotal_amount=r.subtotal_amount,
+            )
+            for r in calc.rooms
+        ],
         surfaces=[
             SurfaceCalculationOut(
+                room_index=s.room_index,
+                room_name=s.room_name,
+                room_type=s.room_type,
+                surface_role=s.surface_role,
+                unit_multiplier=s.unit_multiplier,
+                parent_group_id=s.parent_group_id,
+                extra_meta=s.extra_meta,
                 product_id=s.product.id,
                 product_code=s.product.code,
                 product_name=s.product.name,
@@ -181,22 +224,10 @@ def _to_preview_response(calc: QuotationCalculationResult, settings_row: AdminSe
         adhesive_packs=calc.adhesive_packs,
         grout_kg=calc.grout_kg,
         grout_packs=calc.grout_packs,
-        lines=[
-            QuotationLineOut(
-                line_type=l.line_type,
-                description=l.description,
-                product_id=l.product_id,
-                product_code_snapshot=l.product_code_snapshot,
-                quantity=l.quantity,
-                unit=l.unit,
-                unit_price=l.unit_price,
-                discount_amount=l.discount_amount,
-                tax_pct=l.tax_pct,
-                line_total=l.line_total,
-                meta_json=l.meta_json,
-            )
-            for l in calc.lines
-        ],
+        lines=[_serialize_line(l) for l in calc.lines],
+        project_lines=[_serialize_line(l) for l in calc.project_lines],
+        rooms_total=calc.rooms_total,
+        project_lines_total=calc.project_lines_total,
         subtotal_before_tax=calc.subtotal_before_tax,
         total_discount=calc.total_discount,
         total_tax=calc.total_tax,
@@ -208,6 +239,19 @@ def serialize_quotation_public(quotation: Quotation) -> QuotationPublicOut:
     snap = quotation.settings_snapshot or {}
     currency = snap.get("currency_symbol", "₹")
     showroom_name = snap.get("showroom_name", "Tile Showroom")
+    all_lines = [_serialize_line(l) for l in quotation.lines]
+    project_lines = [l for l in all_lines if l.is_project_level]
+    rooms_list = [
+        {
+            "id": r.id,
+            "name": r.name,
+            "room_type": r.room_type,
+            "sort_order": r.sort_order,
+            "subtotal_amount": str(r.subtotal_amount),
+        }
+        for r in getattr(quotation, "rooms", [])
+    ]
+
     return QuotationPublicOut(
         quote_number=quotation.quote_number,
         public_token=quotation.public_token,
@@ -219,11 +263,17 @@ def serialize_quotation_public(quotation: Quotation) -> QuotationPublicOut:
         customer_phone=quotation.customer_phone,
         notes=quotation.notes,
         created_at=quotation.created_at,
+        rooms=rooms_list,
         surfaces=[
             {
                 "id": s.id,
+                "room_id": getattr(s, "room_id", None),
                 "product_id": s.product_id,
                 "surface_type": s.surface_type,
+                "surface_role": getattr(s, "surface_role", None) or "standard",
+                "unit_multiplier": getattr(s, "unit_multiplier", None) or 1,
+                "parent_group_id": getattr(s, "parent_group_id", None),
+                "extra_meta": getattr(s, "extra_meta_json", None) or {},
                 "label": s.label,
                 "length_mm": s.length_mm,
                 "width_mm": s.width_mm,
@@ -244,22 +294,8 @@ def serialize_quotation_public(quotation: Quotation) -> QuotationPublicOut:
             }
             for s in quotation.surfaces
         ],
-        lines=[
-            QuotationLineOut(
-                line_type=l.line_type,
-                description=l.description,
-                product_id=l.product_id,
-                product_code_snapshot=l.product_code_snapshot,
-                quantity=Decimal(l.quantity),
-                unit=l.unit,
-                unit_price=Decimal(l.unit_price),
-                discount_amount=Decimal(l.discount_amount),
-                tax_pct=Decimal(l.tax_pct),
-                line_total=Decimal(l.line_total),
-                meta_json=l.meta_json or {},
-            )
-            for l in quotation.lines
-        ],
+        lines=all_lines,
+        project_lines=project_lines,
         stock_warnings=[StockWarningOut(**w) for w in (quotation.stock_warnings_json or [])],
         subtotal_before_tax=Decimal(quotation.subtotal_before_tax),
         total_discount=Decimal(quotation.total_discount),
@@ -294,10 +330,21 @@ def public_config(db: Session = Depends(get_db)):
         rates_configured=row is not None,
         default_wastage_pct=Decimal(row.wastage_pct) if row else None,
         pattern_wastages=pattern_wastages,
+        wastage_skirting_pct=Decimal(row.wastage_skirting_pct)
+        if row and row.wastage_skirting_pct is not None
+        else None,
+        cutting_kerf_mm=row.cutting_kerf_mm if row else None,
+        skirting_labour_rate_per_m=Decimal(row.skirting_labour_rate_per_m)
+        if row and row.skirting_labour_rate_per_m is not None
+        else None,
+        staircase_labour_rate_per_m2=Decimal(row.staircase_labour_rate_per_m2)
+        if row and row.staircase_labour_rate_per_m2 is not None
+        else None,
         default_joint_mm=row.default_joint_mm if row else None,
         tile_types=list(TILE_TYPES),
         patterns=list(PATTERNS),
         layout_origins=list(LAYOUT_ORIGINS),
+        room_types=list(ROOM_TYPES),
     )
 
 
@@ -328,6 +375,8 @@ def list_products(
     min_price: Decimal | None = Query(default=None, ge=0),
     max_price: Decimal | None = Query(default=None, ge=0),
     in_stock: bool | None = None,
+    suitable_parking: bool | None = None,
+    suitable_exterior: bool | None = None,
     sort: str = Query(default="newest"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=24, ge=1, le=100),
@@ -365,6 +414,10 @@ def list_products(
         stmt = stmt.where(Product.stock_boxes > 0)
     elif in_stock is False:
         stmt = stmt.where(Product.stock_boxes == 0)
+    if suitable_parking is True:
+        stmt = stmt.where(Product.suitable_parking.is_(True))
+    if suitable_exterior is True:
+        stmt = stmt.where(Product.suitable_exterior.is_(True))
 
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
 
@@ -395,7 +448,25 @@ def get_product(id_or_code: str, db: Session = Depends(get_db)):
 
 
 def _load_products_map(db: Session, payload: CalculatorPreviewRequest) -> dict[int, Product]:
-    product_ids = {s.product_id for s in payload.surfaces}
+    product_ids: set[int] = set()
+    if payload.surfaces:
+        product_ids.update(s.product_id for s in payload.surfaces)
+    if payload.rooms:
+        for rm in payload.rooms:
+            product_ids.update(s.product_id for s in rm.surfaces)
+            for bf in rm.bordered_floors:
+                product_ids.add(bf.product_id)
+                product_ids.add(bf.border_product_id)
+                if bf.corner_product_id is not None:
+                    product_ids.add(bf.corner_product_id)
+            for st in rm.staircases:
+                product_ids.add(st.tread_product_id)
+                product_ids.add(st.riser_product_id)
+            for sk in rm.skirtings:
+                product_ids.add(sk.product_id)
+
+    if not product_ids:
+        return {}
     products = db.scalars(
         select(Product).where(Product.id.in_(product_ids), Product.is_active.is_(True))
     ).all()
@@ -414,6 +485,7 @@ def preview_calculation(payload: CalculatorPreviewRequest, db: Session = Depends
     try:
         calc = calculate_quotation(
             surface_inputs=payload.surfaces,
+            rooms_input=payload.rooms,
             products_by_id=products_by_id,
             settings=settings_row,
             include_adhesive=payload.include_adhesive,
@@ -442,6 +514,7 @@ def create_quotation(payload: QuotationCreateRequest, db: Session = Depends(get_
     try:
         calc = calculate_quotation(
             surface_inputs=payload.surfaces,
+            rooms_input=payload.rooms,
             products_by_id=products_by_id,
             settings=settings_row,
             include_adhesive=payload.include_adhesive,
@@ -467,6 +540,8 @@ def create_quotation(payload: QuotationCreateRequest, db: Session = Depends(get_
         "wastage_brick_pct": str(settings_row.wastage_brick_pct) if settings_row.wastage_brick_pct is not None else None,
         "wastage_herringbone_pct": str(settings_row.wastage_herringbone_pct) if settings_row.wastage_herringbone_pct is not None else None,
         "wastage_chevron_pct": str(settings_row.wastage_chevron_pct) if settings_row.wastage_chevron_pct is not None else None,
+        "wastage_skirting_pct": str(settings_row.wastage_skirting_pct) if settings_row.wastage_skirting_pct is not None else None,
+        "cutting_kerf_mm": settings_row.cutting_kerf_mm,
         "default_joint_mm": settings_row.default_joint_mm,
         "adhesive_kg_per_m2": str(settings_row.adhesive_kg_per_m2),
         "adhesive_pack_kg": str(settings_row.adhesive_pack_kg),
@@ -476,6 +551,8 @@ def create_quotation(payload: QuotationCreateRequest, db: Session = Depends(get_
         "grout_pack_kg": str(settings_row.grout_pack_kg),
         "grout_price_per_pack": str(settings_row.grout_price_per_pack),
         "labour_rate_per_m2": str(settings_row.labour_rate_per_m2),
+        "skirting_labour_rate_per_m": str(settings_row.skirting_labour_rate_per_m) if settings_row.skirting_labour_rate_per_m is not None else None,
+        "staircase_labour_rate_per_m2": str(settings_row.staircase_labour_rate_per_m2) if settings_row.staircase_labour_rate_per_m2 is not None else None,
         "transport_flat_rate": str(settings_row.transport_flat_rate),
         "tile_tax_pct": str(settings_row.tile_tax_pct),
         "adhesive_tax_pct": str(settings_row.adhesive_tax_pct),
@@ -515,12 +592,30 @@ def create_quotation(payload: QuotationCreateRequest, db: Session = Depends(get_
     db.add(quotation)
     db.flush()
 
+    room_id_by_idx: dict[int, int] = {}
+    for rm in calc.rooms:
+        rm_row = QuotationRoom(
+            quotation_id=quotation.id,
+            name=rm.name,
+            room_type=rm.room_type,
+            sort_order=rm.room_index,
+            subtotal_amount=rm.subtotal_amount,
+        )
+        db.add(rm_row)
+        db.flush()
+        room_id_by_idx[rm.room_index] = rm_row.id
+
     for s in calc.surfaces:
         db.add(
             QuotationSurface(
                 quotation_id=quotation.id,
+                room_id=room_id_by_idx.get(s.room_index),
                 product_id=s.product.id,
                 surface_type=s.surface_type,
+                surface_role=s.surface_role,
+                unit_multiplier=s.unit_multiplier,
+                parent_group_id=s.parent_group_id,
+                extra_meta_json=s.extra_meta,
                 label=s.label,
                 length_mm=s.length_mm,
                 width_mm=s.width_mm,
@@ -560,7 +655,7 @@ def create_quotation(payload: QuotationCreateRequest, db: Session = Depends(get_
     db.commit()
     loaded = db.scalar(
         select(Quotation)
-        .options(selectinload(Quotation.surfaces), selectinload(Quotation.lines))
+        .options(selectinload(Quotation.rooms), selectinload(Quotation.surfaces), selectinload(Quotation.lines))
         .where(Quotation.id == quotation.id)
     )
     return serialize_quotation_public(loaded)
@@ -570,7 +665,7 @@ def create_quotation(payload: QuotationCreateRequest, db: Session = Depends(get_
 def get_public_quotation(public_token: str, db: Session = Depends(get_db)):
     quotation = db.scalar(
         select(Quotation)
-        .options(selectinload(Quotation.surfaces), selectinload(Quotation.lines))
+        .options(selectinload(Quotation.rooms), selectinload(Quotation.surfaces), selectinload(Quotation.lines))
         .where(Quotation.public_token == public_token)
     )
     if quotation is None:
@@ -582,7 +677,7 @@ def get_public_quotation(public_token: str, db: Session = Depends(get_db)):
 def get_public_quotation_pdf(public_token: str, db: Session = Depends(get_db)):
     quotation = db.scalar(
         select(Quotation)
-        .options(selectinload(Quotation.surfaces), selectinload(Quotation.lines))
+        .options(selectinload(Quotation.rooms), selectinload(Quotation.surfaces), selectinload(Quotation.lines))
         .where(Quotation.public_token == public_token)
     )
     if quotation is None:

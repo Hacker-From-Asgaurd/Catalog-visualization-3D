@@ -32,6 +32,8 @@ const DEFAULT_SETTINGS_FORM: AdminSettings = {
   wastage_brick_pct: null,
   wastage_herringbone_pct: null,
   wastage_chevron_pct: null,
+  wastage_skirting_pct: null,
+  cutting_kerf_mm: null,
   default_joint_mm: 2,
   adhesive_kg_per_m2: "4.500",
   adhesive_pack_kg: "20.00",
@@ -41,6 +43,8 @@ const DEFAULT_SETTINGS_FORM: AdminSettings = {
   grout_pack_kg: "1.00",
   grout_price_per_pack: "120.00",
   labour_rate_per_m2: "300.00",
+  skirting_labour_rate_per_m: null,
+  staircase_labour_rate_per_m2: null,
   transport_flat_rate: "1200.00",
   tile_tax_pct: "18.00",
   adhesive_tax_pct: "18.00",
@@ -79,6 +83,8 @@ export default function AdminPage() {
     price_per_m2: "750.00",
     stock_boxes: 20,
     colour_hex: "#E7E2D8",
+    suitable_parking: false,
+    suitable_exterior: false,
     description: "",
   });
 
@@ -157,6 +163,8 @@ export default function AdminPage() {
         price_per_m2: "750.00",
         stock_boxes: 20,
         colour_hex: "#E7E2D8",
+        suitable_parking: false,
+        suitable_exterior: false,
         description: "",
       });
       await loadAll(token);
@@ -425,6 +433,22 @@ export default function AdminPage() {
                   className="h-6 w-10 cursor-pointer"
                 />
               </div>
+              <label className="flex items-center gap-2 rounded-lg border border-stone-300 px-2.5 py-2 text-xs text-stone-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={prodForm.suitable_parking}
+                  onChange={(e) => setProdForm({ ...prodForm, suitable_parking: e.target.checked })}
+                />
+                Suitable for Parking
+              </label>
+              <label className="flex items-center gap-2 rounded-lg border border-stone-300 px-2.5 py-2 text-xs text-stone-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={prodForm.suitable_exterior}
+                  onChange={(e) => setProdForm({ ...prodForm, suitable_exterior: e.target.checked })}
+                />
+                Suitable for Exterior Elevation
+              </label>
             </div>
             <button
               type="submit"
@@ -451,6 +475,8 @@ export default function AdminPage() {
                   <div className="text-xs text-stone-500">
                     {p.tile_type} • {p.length_mm}×{p.width_mm}×{p.thickness_mm}mm • {p.stock_boxes} boxes •{" "}
                     {formatMoney(settingsForm.currency_symbol, p.price_per_m2)}/m²
+                    {p.suitable_parking ? " • Parking" : ""}
+                    {p.suitable_exterior ? " • Exterior" : ""}
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -480,6 +506,8 @@ export default function AdminPage() {
                         price_per_m2: String(p.price_per_m2),
                         stock_boxes: p.stock_boxes,
                         colour_hex: p.colour_hex || "#E7E2D8",
+                        suitable_parking: p.suitable_parking,
+                        suitable_exterior: p.suitable_exterior,
                         description: p.description || "",
                       });
                     }}
@@ -533,8 +561,12 @@ export default function AdminPage() {
                 ["wastage_brick_pct", "Brick Wastage (%)", "number", false],
                 ["wastage_herringbone_pct", "Herringbone Wastage (%)", "number", false],
                 ["wastage_chevron_pct", "Chevron Wastage (%)", "number", false],
+                ["wastage_skirting_pct", "Skirting Wastage (%)", "number", false],
+                ["cutting_kerf_mm", "Cutting Kerf (mm)", "number", false],
                 ["default_joint_mm", "Default Joint (mm)", "number", true],
                 ["labour_rate_per_m2", "Labour Rate (/m²)", "number", true],
+                ["skirting_labour_rate_per_m", "Skirting Labour (/m)", "number", false],
+                ["staircase_labour_rate_per_m2", "Staircase Labour (/m²)", "number", false],
                 ["transport_flat_rate", "Transport Flat Rate", "number", true],
                 ["adhesive_kg_per_m2", "Adhesive (kg/m²)", "number", true],
                 ["adhesive_pack_kg", "Adhesive Pack (kg)", "number", true],
@@ -562,10 +594,10 @@ export default function AdminPage() {
                     setSettingsForm({
                       ...settingsForm,
                       [key]:
-                        key === "default_joint_mm" || key === "grout_depth_mm"
-                          ? Number(e.target.value)
-                          : e.target.value === "" && !isRequired
+                        e.target.value === "" && !isRequired
                           ? null
+                          : key === "default_joint_mm" || key === "grout_depth_mm" || key === "cutting_kerf_mm"
+                          ? Number(e.target.value)
                           : e.target.value,
                     })
                   }

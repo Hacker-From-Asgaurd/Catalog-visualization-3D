@@ -158,6 +158,41 @@ def generate_quotation_pdf(quotation: Quotation) -> bytes:
         )
         story.append(warn_table)
 
+    # Room Subtotals (if multi-room)
+    rooms = getattr(quotation, "rooms", []) or []
+    if rooms:
+        story.append(Spacer(1, 3 * mm))
+        story.append(Paragraph("Room Subtotals", style_section))
+        rm_data = [
+            [
+                Paragraph("<b>Room</b>", style_cell_bold),
+                Paragraph("<b>Type</b>", style_cell_bold),
+                Paragraph("<b>Room Subtotal (Incl. Tax)</b>", style_cell_bold),
+            ]
+        ]
+        for r in rooms:
+            rm_data.append(
+                [
+                    Paragraph(r.name, style_cell),
+                    Paragraph(r.room_type, style_cell),
+                    Paragraph(_fmt_money(currency, r.subtotal_amount), style_cell_bold),
+                ]
+            )
+        rm_table = Table(rm_data, colWidths=[90 * mm, 46 * mm, 46 * mm])
+        rm_table.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F3F4F6")),
+                    ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#D1D5DB")),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 5),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+                    ("TOPPADDING", (0, 0), (-1, -1), 4),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ]
+            )
+        )
+        story.append(rm_table)
+
     # Surfaces table
     story.append(Spacer(1, 3 * mm))
     story.append(Paragraph("Surfaces Breakdown", style_section))

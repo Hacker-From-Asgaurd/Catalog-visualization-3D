@@ -126,6 +126,30 @@ export default function PublicQuotationPage() {
         </div>
       )}
 
+      {/* Room Subtotals */}
+      {quote.rooms && quote.rooms.length > 0 && (
+        <div className="bg-white rounded-2xl border border-stone-200 p-4 sm:p-5 space-y-3">
+          <h2 className="font-semibold text-stone-900 text-sm sm:text-base">Room Subtotals</h2>
+          <div className="divide-y divide-stone-100">
+            {quote.rooms.map((rm) => (
+              <div key={rm.id} className="py-2.5 flex items-center justify-between gap-2 text-xs sm:text-sm">
+                <div>
+                  <span className="font-medium text-stone-900">{rm.name}</span>{" "}
+                  <span className="text-stone-500 capitalize">({rm.room_type.replace("_", " ")})</span>
+                  {rm.tile_share_total != null && rm.labour_total != null && (
+                    <div className="text-xs text-stone-500">
+                      Tiles share: {formatMoney(c, rm.tile_share_total)} • Labour:{" "}
+                      {formatMoney(c, rm.labour_total)}
+                    </div>
+                  )}
+                </div>
+                <span className="font-bold text-stone-900">{formatMoney(c, rm.subtotal_amount)}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Surfaces Breakdown */}
       <div className="bg-white rounded-2xl border border-stone-200 p-4 sm:p-5 space-y-3">
         <h2 className="font-semibold text-stone-900 text-sm sm:text-base">Surfaces Breakdown</h2>
@@ -156,10 +180,17 @@ export default function PublicQuotationPage() {
       <div className="bg-white rounded-2xl border border-stone-200 p-4 sm:p-5 space-y-3">
         <h2 className="font-semibold text-stone-900 text-sm sm:text-base">Itemized Breakdown</h2>
         <div className="divide-y divide-stone-100">
-          {quote.lines.map((line, idx) => (
+            {quote.lines.map((line, idx) => (
             <div key={idx} className="py-3 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 text-sm">
               <div className="space-y-0.5 flex-1">
-                <div className="font-medium text-stone-900">{line.description}</div>
+                <div className="font-medium text-stone-900">
+                  {line.description}
+                  {line.is_project_level ? (
+                    <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-stone-200 text-stone-700 uppercase">
+                      Project
+                    </span>
+                  ) : null}
+                </div>
                 <div className="text-xs text-stone-500">
                   Qty: {Number(line.quantity)} {line.unit} × {formatMoney(c, line.unit_price)} • Tax:{" "}
                   {Number(line.tax_pct)}%

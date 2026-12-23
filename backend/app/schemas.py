@@ -1,9 +1,9 @@
 from datetime import datetime
 from decimal import Decimal
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.models import LAYOUT_ORIGINS, PATTERNS, TILE_TYPES
+from app.models import LAYOUT_ORIGINS, PATTERNS, ROOM_TYPES, TILE_TYPES
 
 
 # ---------- Auth & Config ----------
@@ -27,10 +27,15 @@ class PublicConfigResponse(BaseModel):
     rates_configured: bool
     default_wastage_pct: Decimal | None = None
     pattern_wastages: dict[str, Decimal | None] = {}
+    wastage_skirting_pct: Decimal | None = None
+    cutting_kerf_mm: int | None = None
+    skirting_labour_rate_per_m: Decimal | None = None
+    staircase_labour_rate_per_m2: Decimal | None = None
     default_joint_mm: int | None = None
     tile_types: list[str] = list(TILE_TYPES)
     patterns: list[str] = list(PATTERNS)
     layout_origins: list[str] = list(LAYOUT_ORIGINS)
+    room_types: list[str] = list(ROOM_TYPES)
 
 
 # ---------- Products ----------
@@ -59,6 +64,8 @@ class ProductBase(BaseModel):
     price_per_m2: Decimal = Field(ge=Decimal("0"), max_digits=12, decimal_places=2)
     stock_boxes: int = Field(ge=0)
     colour_hex: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
+    suitable_parking: bool = False
+    suitable_exterior: bool = False
     description: str | None = None
 
     @field_validator("tile_type")
@@ -86,6 +93,8 @@ class ProductUpdate(BaseModel):
     price_per_m2: Decimal | None = Field(default=None, ge=Decimal("0"), max_digits=12, decimal_places=2)
     stock_boxes: int | None = Field(default=None, ge=0)
     colour_hex: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
+    suitable_parking: bool | None = None
+    suitable_exterior: bool | None = None
     description: str | None = None
     is_active: bool | None = None
 
@@ -150,6 +159,8 @@ class AdminSettingsSchema(BaseModel):
     wastage_brick_pct: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("100"), max_digits=6, decimal_places=2)
     wastage_herringbone_pct: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("100"), max_digits=6, decimal_places=2)
     wastage_chevron_pct: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("100"), max_digits=6, decimal_places=2)
+    wastage_skirting_pct: Decimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("100"), max_digits=6, decimal_places=2)
+    cutting_kerf_mm: int | None = Field(default=None, ge=0, le=20)
     default_joint_mm: int = Field(ge=0, le=50)
 
     adhesive_kg_per_m2: Decimal = Field(ge=Decimal("0"), max_digits=8, decimal_places=3)
@@ -162,6 +173,8 @@ class AdminSettingsSchema(BaseModel):
     grout_price_per_pack: Decimal = Field(ge=Decimal("0"), max_digits=12, decimal_places=2)
 
     labour_rate_per_m2: Decimal = Field(ge=Decimal("0"), max_digits=12, decimal_places=2)
+    skirting_labour_rate_per_m: Decimal | None = Field(default=None, ge=Decimal("0"), max_digits=12, decimal_places=2)
+    staircase_labour_rate_per_m2: Decimal | None = Field(default=None, ge=Decimal("0"), max_digits=12, decimal_places=2)
     transport_flat_rate: Decimal = Field(ge=Decimal("0"), max_digits=12, decimal_places=2)
 
     tile_tax_pct: Decimal = Field(ge=Decimal("0"), le=Decimal("100"), max_digits=6, decimal_places=2)
@@ -200,14 +213,109 @@ class SurfaceInput(BaseModel):
     openings: list[OpeningInput] = Field(default_factory=list, max_length=25)
 
 
+class BorderedFloorInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(default="Bordered Floor", min_length=1, max_length=120)
+    length_mm: int = Field(gt=0, le=25000)
+    width_mm: int = Field(gt=0, le=25000)
+    product_id: int = Field(gt=0)
+    field_joint_mm: int | None = Field(default=None, ge=0, le=50)
+    field_pattern: Literal["straight", "diagonal", "brick", "herringbone", "chevron"] = "straight"
+    field_orientation: Literal["auto", "lengthwise", "rotated"] = "auto"
+    field_layout_origin: Literal["bottom-left", "center"] = "bottom-left"
+    field_grout_color: str = Field(default="#9CA3AF", pattern=r"^#[0-9A-Fa-f]{6}$")
+    border_product_id: int = Field(gt=0)
+    border_joint_mm: int | None = Field(default=None, ge=0, le=50)
+    border_layout_origin: Literal["bottom-left", "center"] = "bottom-left"
+    border_grout_color: str = Field(default="#9CA3AF", pattern=r"^#[0-9A-Fa-f]{6}$")
+    corner_product_id: int | None = Field(default=None, gt=0)
+
+
+class StaircaseInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(default="Staircase", min_length=1, max_length=120)
+    step_count: int = Field(gt=0, le=200)
+    step_width_mm: int = Field(gt=0, le=10000)
+    tread_depth_mm: int = Field(gt=0, le=2000)
+    riser_height_mm: int = Field(gt=0, le=1000)
+    tread_product_id: int = Field(gt=0)
+    tread_joint_mm: int | None = Field(default=None, ge=0, le=50)
+    tread_pattern: Literal["straight", "diagonal", "brick", "herringbone", "chevron"] = "straight"
+    tread_orientation: Literal["auto", "lengthwise", "rotated"] = "auto"
+    tread_layout_origin: Literal["bottom-left", "center"] = "bottom-left"
+    tread_grout_color: str = Field(default="#9CA3AF", pattern=r"^#[0-9A-Fa-f]{6}$")
+    riser_product_id: int = Field(gt=0)
+    riser_joint_mm: int | None = Field(default=None, ge=0, le=50)
+    riser_pattern: Literal["straight", "diagonal", "brick", "herringbone", "chevron"] = "straight"
+    riser_orientation: Literal["auto", "lengthwise", "rotated"] = "auto"
+    riser_layout_origin: Literal["bottom-left", "center"] = "bottom-left"
+    riser_grout_color: str = Field(default="#9CA3AF", pattern=r"^#[0-9A-Fa-f]{6}$")
+
+
+class SkirtingDoorInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    offset_mm: int = Field(ge=0, le=25000)
+    width_mm: int = Field(gt=0, le=25000)
+
+
+class SkirtingWallSegmentInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(default="Wall", min_length=1, max_length=120)
+    length_mm: int = Field(gt=0, le=25000)
+    doors: list[SkirtingDoorInput] = Field(default_factory=list, max_length=20)
+
+
+class SkirtingInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(default="Skirting", min_length=1, max_length=120)
+    product_id: int = Field(gt=0)
+    height_mm: int = Field(gt=0, le=2000)
+    joint_mm: int | None = Field(default=None, ge=0, le=50)
+    grout_color: str = Field(default="#9CA3AF", pattern=r"^#[0-9A-Fa-f]{6}$")
+    wall_segments: list[SkirtingWallSegmentInput] = Field(min_length=1, max_length=20)
+
+
+class RoomInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=120)
+    room_type: Literal["interior", "exterior_elevation", "parking"] = "interior"
+    surfaces: list[SurfaceInput] = Field(default_factory=list, max_length=12)
+    bordered_floors: list[BorderedFloorInput] = Field(default_factory=list, max_length=4)
+    staircases: list[StaircaseInput] = Field(default_factory=list, max_length=4)
+    skirtings: list[SkirtingInput] = Field(default_factory=list, max_length=4)
+
+    @model_validator(mode="after")
+    def ensure_non_empty_room(self) -> "RoomInput":
+        if not (self.surfaces or self.bordered_floors or self.staircases or self.skirtings):
+            raise ValueError(f"Room '{self.name}' must contain at least one surface, staircase, skirting, or bordered floor.")
+        return self
+
+
 class CalculatorPreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    surfaces: list[SurfaceInput] = Field(min_length=1, max_length=12)
+    surfaces: list[SurfaceInput] | None = Field(default=None, max_length=12)
+    rooms: list[RoomInput] | None = Field(default=None, max_length=12)
     include_adhesive: bool = True
     include_grout: bool = True
     include_labour: bool = True
     include_transport: bool = False
+
+    @model_validator(mode="after")
+    def ensure_surfaces_or_rooms(self) -> "CalculatorPreviewRequest":
+        has_surfaces = bool(self.surfaces)
+        has_rooms = bool(self.rooms)
+        if not has_surfaces and not has_rooms:
+            raise ValueError("Provide at least one surface or room.")
+        if has_surfaces and has_rooms:
+            raise ValueError("Provide either 'surfaces' or 'rooms', not both.")
+        return self
 
 
 class QuotationCreateRequest(CalculatorPreviewRequest):
@@ -238,12 +346,19 @@ class ClippedTileOut(BaseModel):
 
 
 class SurfaceCalculationOut(BaseModel):
+    room_index: int = 0
+    room_name: str = "Room 1"
+    room_type: str = "interior"
+    surface_role: str = "standard"
+    unit_multiplier: int = 1
+    parent_group_id: str | None = None
+    extra_meta: dict = {}
     product_id: int
     product_code: str
     product_name: str
     product_colour_hex: str | None = None
     product_finish: str
-    surface_type: Literal["floor", "wall"]
+    surface_type: str
     label: str
     length_mm: int
     width_mm: int
@@ -268,6 +383,17 @@ class SurfaceCalculationOut(BaseModel):
     tiles: list[ClippedTileOut]
     lengthwise_option: OrientationComparisonOut
     rotated_option: OrientationComparisonOut
+
+
+class RoomSubtotalOut(BaseModel):
+    room_index: int
+    name: str
+    room_type: str
+    net_area_m2: Decimal
+    tile_count_n: int
+    tile_share_total: Decimal
+    labour_total: Decimal
+    subtotal_amount: Decimal
 
 
 class ProductPoolSummaryOut(BaseModel):
@@ -306,6 +432,7 @@ class QuotationLineOut(BaseModel):
     discount_amount: Decimal
     tax_pct: Decimal
     line_total: Decimal
+    is_project_level: bool = False
     meta_json: dict = {}
 
 
@@ -313,6 +440,7 @@ class CalculationPreviewResponse(BaseModel):
     provisional_notice: str
     currency_symbol: str
     wastage_pct: Decimal
+    rooms: list[RoomSubtotalOut]
     surfaces: list[SurfaceCalculationOut]
     product_pools: list[ProductPoolSummaryOut]
     stock_warnings: list[StockWarningOut]
@@ -322,6 +450,9 @@ class CalculationPreviewResponse(BaseModel):
     grout_kg: Decimal
     grout_packs: int
     lines: list[QuotationLineOut]
+    project_lines: list[QuotationLineOut]
+    rooms_total: Decimal
+    project_lines_total: Decimal
     subtotal_before_tax: Decimal
     total_discount: Decimal
     total_tax: Decimal
@@ -339,8 +470,10 @@ class QuotationPublicOut(BaseModel):
     customer_phone: str | None = None
     notes: str | None = None
     created_at: datetime
+    rooms: list[dict] = []
     surfaces: list[dict]
     lines: list[QuotationLineOut]
+    project_lines: list[QuotationLineOut] = []
     stock_warnings: list[StockWarningOut]
     subtotal_before_tax: Decimal
     total_discount: Decimal

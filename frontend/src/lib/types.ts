@@ -20,6 +20,9 @@ export type PatternType = (typeof PATTERNS)[number];
 export const LAYOUT_ORIGINS = ["bottom-left", "center"] as const;
 export type LayoutOriginType = (typeof LAYOUT_ORIGINS)[number];
 
+export const ROOM_TYPES = ["interior", "exterior_elevation", "parking"] as const;
+export type RoomType = (typeof ROOM_TYPES)[number];
+
 export const GROUT_SWATCHES = [
   { name: "White", hex: "#F5F5F4" },
   { name: "Ivory", hex: "#EAE0D0" },
@@ -50,6 +53,8 @@ export interface Product {
   price_per_m2: string | number;
   stock_boxes: number;
   colour_hex: string | null;
+  suitable_parking: boolean;
+  suitable_exterior: boolean;
   description: string | null;
   is_active: boolean;
   created_at: string;
@@ -81,10 +86,15 @@ export interface PublicConfig {
   rates_configured: boolean;
   default_wastage_pct: string | null;
   pattern_wastages: Record<string, string | null>;
+  wastage_skirting_pct: string | null;
+  cutting_kerf_mm: number | null;
+  skirting_labour_rate_per_m: string | null;
+  staircase_labour_rate_per_m2: string | null;
   default_joint_mm: number | null;
   tile_types: string[];
   patterns: PatternType[];
   layout_origins: LayoutOriginType[];
+  room_types: RoomType[];
 }
 
 export interface OpeningInput {
@@ -109,6 +119,72 @@ export interface SurfaceInput {
   openings: OpeningInput[];
 }
 
+export interface BorderedFloorInput {
+  label: string;
+  length_mm: number;
+  width_mm: number;
+  product_id: number;
+  field_joint_mm: number | null;
+  field_pattern: PatternType;
+  field_orientation: "auto" | "lengthwise" | "rotated";
+  field_layout_origin: LayoutOriginType;
+  field_grout_color: string;
+  border_product_id: number;
+  border_joint_mm: number | null;
+  border_layout_origin: LayoutOriginType;
+  border_grout_color: string;
+  corner_product_id: number | null;
+}
+
+export interface StaircaseInput {
+  label: string;
+  step_count: number;
+  step_width_mm: number;
+  tread_depth_mm: number;
+  riser_height_mm: number;
+  tread_product_id: number;
+  tread_joint_mm: number | null;
+  tread_pattern: PatternType;
+  tread_orientation: "auto" | "lengthwise" | "rotated";
+  tread_layout_origin: LayoutOriginType;
+  tread_grout_color: string;
+  riser_product_id: number;
+  riser_joint_mm: number | null;
+  riser_pattern: PatternType;
+  riser_orientation: "auto" | "lengthwise" | "rotated";
+  riser_layout_origin: LayoutOriginType;
+  riser_grout_color: string;
+}
+
+export interface SkirtingDoorInput {
+  offset_mm: number;
+  width_mm: number;
+}
+
+export interface SkirtingWallSegmentInput {
+  label: string;
+  length_mm: number;
+  doors: SkirtingDoorInput[];
+}
+
+export interface SkirtingInput {
+  label: string;
+  product_id: number;
+  height_mm: number;
+  joint_mm: number | null;
+  grout_color: string;
+  wall_segments: SkirtingWallSegmentInput[];
+}
+
+export interface RoomInput {
+  name: string;
+  room_type: RoomType;
+  surfaces: SurfaceInput[];
+  bordered_floors: BorderedFloorInput[];
+  staircases: StaircaseInput[];
+  skirtings: SkirtingInput[];
+}
+
 export interface OrientationComparison {
   orientation: "lengthwise" | "rotated";
   tile_a_mm: number;
@@ -129,12 +205,19 @@ export interface ClippedTile {
 }
 
 export interface SurfaceCalculation {
+  room_index: number;
+  room_name: string;
+  room_type: RoomType | string;
+  surface_role: string;
+  unit_multiplier: number;
+  parent_group_id: string | null;
+  extra_meta: Record<string, unknown>;
   product_id: number;
   product_code: string;
   product_name: string;
   product_colour_hex: string | null;
   product_finish: string;
-  surface_type: "floor" | "wall";
+  surface_type: string;
   label: string;
   length_mm: number;
   width_mm: number;
@@ -197,13 +280,26 @@ export interface QuotationLine {
   discount_amount: string;
   tax_pct: string;
   line_total: string;
+  is_project_level?: boolean;
   meta_json: Record<string, unknown>;
+}
+
+export interface RoomSubtotal {
+  room_index: number;
+  name: string;
+  room_type: string;
+  net_area_m2: string;
+  tile_count_n: number;
+  tile_share_total: string;
+  labour_total: string;
+  subtotal_amount: string;
 }
 
 export interface CalculationPreview {
   provisional_notice: string;
   currency_symbol: string;
   wastage_pct: string;
+  rooms: RoomSubtotal[];
   surfaces: SurfaceCalculation[];
   product_pools: ProductPoolSummary[];
   stock_warnings: StockWarning[];
@@ -213,6 +309,9 @@ export interface CalculationPreview {
   grout_kg: string;
   grout_packs: number;
   lines: QuotationLine[];
+  project_lines: QuotationLine[];
+  rooms_total: string;
+  project_lines_total: string;
   subtotal_before_tax: string;
   total_discount: string;
   total_tax: string;
@@ -230,10 +329,25 @@ export interface QuotationPublic {
   customer_phone: string | null;
   notes: string | null;
   created_at: string;
+  rooms?: Array<{
+    id: number;
+    name: string;
+    room_type: string;
+    sort_order: number;
+    net_area_m2?: string;
+    tile_share_total?: string;
+    labour_total?: string;
+    subtotal_amount: string;
+  }>;
   surfaces: Array<{
     id: number;
+    room_id?: number | null;
+    surface_role?: string;
+    unit_multiplier?: number;
+    parent_group_id?: string | null;
+    extra_meta?: Record<string, unknown>;
     product_id: number;
-    surface_type: "floor" | "wall";
+    surface_type: string;
     label: string;
     length_mm: number;
     width_mm: number;
@@ -250,6 +364,7 @@ export interface QuotationPublic {
     net_area_m2: string;
   }>;
   lines: QuotationLine[];
+  project_lines?: QuotationLine[];
   stock_warnings: StockWarning[];
   subtotal_before_tax: string;
   total_discount: string;
@@ -266,6 +381,8 @@ export interface AdminSettings {
   wastage_brick_pct: string | null;
   wastage_herringbone_pct: string | null;
   wastage_chevron_pct: string | null;
+  wastage_skirting_pct: string | null;
+  cutting_kerf_mm: number | null;
   default_joint_mm: number;
   adhesive_kg_per_m2: string;
   adhesive_pack_kg: string;
@@ -275,6 +392,8 @@ export interface AdminSettings {
   grout_pack_kg: string;
   grout_price_per_pack: string;
   labour_rate_per_m2: string;
+  skirting_labour_rate_per_m: string | null;
+  staircase_labour_rate_per_m2: string | null;
   transport_flat_rate: string;
   tile_tax_pct: string;
   adhesive_tax_pct: string;

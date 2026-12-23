@@ -96,6 +96,16 @@ export default function ProductDetailPage() {
               <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 capitalize">
                 {product.tile_type}
               </span>
+              {product.suitable_parking && (
+                <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-stone-100 text-stone-800">
+                  Parking Suitable
+                </span>
+              )}
+              {product.suitable_exterior && (
+                <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-stone-100 text-stone-800">
+                  Exterior Elevation Suitable
+                </span>
+              )}
               <span className="font-mono text-xs text-stone-500">{product.code}</span>
             </div>
 

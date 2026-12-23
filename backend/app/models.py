@@ -44,6 +44,12 @@ LAYOUT_ORIGINS: tuple[str, ...] = (
     "center",
 )
 
+ROOM_TYPES: tuple[str, ...] = (
+    "interior",
+    "exterior_elevation",
+    "parking",
+)
+
 JSONVariant = JSON().with_variant(JSONB(), "postgresql")
 
 
@@ -93,6 +99,8 @@ class Product(Base):
     price_per_m2: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     stock_boxes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     colour_hex: Mapped[str | None] = mapped_column(String(7), nullable=True)
+    suitable_parking: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
+    suitable_exterior: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
@@ -133,6 +141,8 @@ class AdminSettings(Base):
     wastage_brick_pct: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
     wastage_herringbone_pct: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
     wastage_chevron_pct: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
+    wastage_skirting_pct: Mapped[Decimal | None] = mapped_column(Numeric(6, 2), nullable=True)
+    cutting_kerf_mm: Mapped[int | None] = mapped_column(Integer, nullable=True)
     default_joint_mm: Mapped[int] = mapped_column(Integer, nullable=False)
 
     adhesive_kg_per_m2: Mapped[Decimal] = mapped_column(Numeric(8, 3), nullable=False)
@@ -145,6 +155,8 @@ class AdminSettings(Base):
     grout_price_per_pack: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
 
     labour_rate_per_m2: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    skirting_labour_rate_per_m: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    staircase_labour_rate_per_m2: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     transport_flat_rate: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
 
     tile_tax_pct: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False)
@@ -179,6 +191,9 @@ class Quotation(Base):
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
+    rooms: Mapped[list["QuotationRoom"]] = relationship(
+        back_populates="quotation", cascade="all, delete-orphan", order_by="QuotationRoom.sort_order, QuotationRoom.id"
+    )
     surfaces: Mapped[list["QuotationSurface"]] = relationship(
         back_populates="quotation", cascade="all, delete-orphan", order_by="QuotationSurface.id"
     )
@@ -187,14 +202,33 @@ class Quotation(Base):
     )
 
 
+class QuotationRoom(Base):
+    __tablename__ = "quotation_rooms"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    quotation_id: Mapped[int] = mapped_column(ForeignKey("quotations.id", ondelete="CASCADE"), index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    room_type: Mapped[str] = mapped_column(String(32), default="interior", server_default="interior", nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    subtotal_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0.00"), server_default="0.00", nullable=False)
+
+    quotation: Mapped["Quotation"] = relationship(back_populates="rooms")
+    surfaces: Mapped[list["QuotationSurface"]] = relationship(back_populates="room")
+
+
 class QuotationSurface(Base):
     __tablename__ = "quotation_surfaces"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     quotation_id: Mapped[int] = mapped_column(ForeignKey("quotations.id", ondelete="CASCADE"), index=True, nullable=False)
+    room_id: Mapped[int | None] = mapped_column(ForeignKey("quotation_rooms.id", ondelete="CASCADE"), index=True, nullable=True)
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="RESTRICT"), index=True, nullable=False)
 
-    surface_type: Mapped[str] = mapped_column(String(16), nullable=False)  # floor | wall
+    surface_type: Mapped[str] = mapped_column(String(24), nullable=False)  # floor | wall | stair_tread | stair_riser | skirting
+    surface_role: Mapped[str] = mapped_column(String(24), default="standard", server_default="standard", nullable=False)
+    unit_multiplier: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
+    parent_group_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    extra_meta_json: Mapped[dict | None] = mapped_column(JSONVariant, nullable=True)
     label: Mapped[str] = mapped_column(String(120), nullable=False)
     length_mm: Mapped[int] = mapped_column(Integer, nullable=False)
     width_mm: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -215,6 +249,7 @@ class QuotationSurface(Base):
     net_area_m2: Mapped[Decimal] = mapped_column(Numeric(12, 4), nullable=False)
 
     quotation: Mapped["Quotation"] = relationship(back_populates="surfaces")
+    room: Mapped["QuotationRoom | None"] = relationship(back_populates="surfaces")
     product: Mapped["Product"] = relationship()
 
 

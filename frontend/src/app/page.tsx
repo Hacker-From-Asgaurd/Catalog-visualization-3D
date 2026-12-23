@@ -22,6 +22,8 @@ export default function CataloguePage() {
   const [minPrice, setMinPrice] = useState("");
   const [maxPrice, setMaxPrice] = useState("");
   const [inStockOnly, setInStockOnly] = useState(false);
+  const [suitableParking, setSuitableParking] = useState(false);
+  const [suitableExterior, setSuitableExterior] = useState(false);
   const [sort, setSort] = useState("newest");
   const [filtersOpen, setFiltersOpen] = useState(false);
 
@@ -42,6 +44,8 @@ export default function CataloguePage() {
         min_price: minPrice,
         max_price: maxPrice,
         in_stock: inStockOnly ? true : undefined,
+        suitable_parking: suitableParking ? true : undefined,
+        suitable_exterior: suitableExterior ? true : undefined,
         sort,
         page_size: 48,
       });
@@ -52,7 +56,7 @@ export default function CataloguePage() {
     } finally {
       setLoading(false);
     }
-  }, [q, tileType, size, finish, brand, minPrice, maxPrice, inStockOnly, sort]);
+  }, [q, tileType, size, finish, brand, minPrice, maxPrice, inStockOnly, suitableParking, suitableExterior, sort]);
 
   useEffect(() => {
     getPublicConfig().then(setConfig).catch(() => null);
@@ -83,12 +87,22 @@ export default function CataloguePage() {
     setMinPrice("");
     setMaxPrice("");
     setInStockOnly(false);
+    setSuitableParking(false);
+    setSuitableExterior(false);
     setSort("newest");
   };
 
-  const activeFilterCount = [tileType, size, finish, brand, minPrice, maxPrice, inStockOnly ? "1" : ""].filter(
-    Boolean
-  ).length;
+  const activeFilterCount = [
+    tileType,
+    size,
+    finish,
+    brand,
+    minPrice,
+    maxPrice,
+    inStockOnly ? "1" : "",
+    suitableParking ? "1" : "",
+    suitableExterior ? "1" : "",
+  ].filter(Boolean).length;
 
   return (
     <div className="space-y-4">
@@ -268,15 +282,35 @@ export default function CataloguePage() {
             </div>
           </div>
 
-          <label className="inline-flex items-center gap-2 text-sm text-stone-700 cursor-pointer pt-1">
-            <input
-              type="checkbox"
-              checked={inStockOnly}
-              onChange={(e) => setInStockOnly(e.target.checked)}
-              className="rounded border-stone-300 text-amber-600 focus:ring-amber-500"
-            />
-            In stock only
-          </label>
+          <div className="flex flex-wrap gap-4 pt-1">
+            <label className="inline-flex items-center gap-2 text-sm text-stone-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={inStockOnly}
+                onChange={(e) => setInStockOnly(e.target.checked)}
+                className="rounded border-stone-300 text-amber-600 focus:ring-amber-500"
+              />
+              In stock only
+            </label>
+            <label className="inline-flex items-center gap-2 text-sm text-stone-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={suitableParking}
+                onChange={(e) => setSuitableParking(e.target.checked)}
+                className="rounded border-stone-300 text-amber-600 focus:ring-amber-500"
+              />
+              Suitable for Parking
+            </label>
+            <label className="inline-flex items-center gap-2 text-sm text-stone-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={suitableExterior}
+                onChange={(e) => setSuitableExterior(e.target.checked)}
+                className="rounded border-stone-300 text-amber-600 focus:ring-amber-500"
+              />
+              Suitable for Exterior Elevation
+            </label>
+          </div>
         </div>
       )}
 

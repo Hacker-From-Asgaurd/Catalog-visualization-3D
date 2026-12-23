@@ -256,6 +256,8 @@ def seed_demo_data(db: Session) -> None:
                 wastage_brick_pct=Decimal("8.00"),
                 wastage_herringbone_pct=Decimal("12.00"),
                 wastage_chevron_pct=Decimal("15.00"),
+                wastage_skirting_pct=Decimal("5.00"),
+                cutting_kerf_mm=3,
                 default_joint_mm=2,
                 adhesive_kg_per_m2=Decimal("4.500"),
                 adhesive_pack_kg=Decimal("20.00"),
@@ -265,6 +267,8 @@ def seed_demo_data(db: Session) -> None:
                 grout_pack_kg=Decimal("1.00"),
                 grout_price_per_pack=Decimal("120.00"),
                 labour_rate_per_m2=Decimal("300.00"),
+                skirting_labour_rate_per_m=Decimal("120.00"),
+                staircase_labour_rate_per_m2=Decimal("400.00"),
                 transport_flat_rate=Decimal("1200.00"),
                 tile_tax_pct=Decimal("18.00"),
                 adhesive_tax_pct=Decimal("18.00"),
@@ -280,6 +284,8 @@ def seed_demo_data(db: Session) -> None:
         for idx, item in enumerate(SAMPLE_PRODUCTS):
             item_data = {k: v for k, v in item.items() if k != "color"}
             item_data["colour_hex"] = item["color"]
+            item_data["suitable_parking"] = item["tile_type"] in {"parking", "full body"}
+            item_data["suitable_exterior"] = item["tile_type"] in {"elevation", "full body", "porcelain"}
             product = Product(**item_data, is_active=True)
             db.add(product)
             db.flush()

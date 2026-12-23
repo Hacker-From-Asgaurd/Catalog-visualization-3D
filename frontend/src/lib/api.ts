@@ -7,6 +7,7 @@ import type {
   PublicConfig,
   QuotationAdminSummary,
   QuotationPublic,
+  RoomInput,
   SurfaceInput,
 } from "./types";
 
@@ -61,6 +62,8 @@ export function listProducts(params: {
   min_price?: string;
   max_price?: string;
   in_stock?: boolean;
+  suitable_parking?: boolean;
+  suitable_exterior?: boolean;
   sort?: string;
   page?: number;
   page_size?: number;
@@ -79,7 +82,8 @@ export function getProduct(idOrCode: string): Promise<Product> {
 }
 
 export function previewCalculation(payload: {
-  surfaces: SurfaceInput[];
+  surfaces?: SurfaceInput[];
+  rooms?: RoomInput[];
   include_adhesive: boolean;
   include_grout: boolean;
   include_labour: boolean;
@@ -93,7 +97,8 @@ export function previewCalculation(payload: {
 }
 
 export function createQuotation(payload: {
-  surfaces: SurfaceInput[];
+  surfaces?: SurfaceInput[];
+  rooms?: RoomInput[];
   include_adhesive: boolean;
   include_grout: boolean;
   include_labour: boolean;

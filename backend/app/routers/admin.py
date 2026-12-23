@@ -237,6 +237,8 @@ async def admin_import_csv(
                 price_per_m2=Decimal(str(row["price_per_m2"]).strip()),
                 stock_boxes=int(row["stock_boxes"]),
                 colour_hex=(row.get("colour_hex") or "").strip() or None,
+                suitable_parking=(row.get("suitable_parking") or "false").strip().lower() in {"true", "1", "yes", "y"},
+                suitable_exterior=(row.get("suitable_exterior") or "false").strip().lower() in {"true", "1", "yes", "y"},
                 description=(row.get("description") or "").strip() or None,
                 is_active=is_active,
             )
@@ -324,7 +326,7 @@ def admin_get_quotation_by_number(
 ):
     quotation = db.scalar(
         select(Quotation)
-        .options(selectinload(Quotation.surfaces), selectinload(Quotation.lines))
+        .options(selectinload(Quotation.rooms), selectinload(Quotation.surfaces), selectinload(Quotation.lines))
         .where(Quotation.quote_number == quote_number)
     )
     if quotation is None:
@@ -340,7 +342,7 @@ def admin_get_quotation_pdf_by_number(
 ):
     quotation = db.scalar(
         select(Quotation)
-        .options(selectinload(Quotation.surfaces), selectinload(Quotation.lines))
+        .options(selectinload(Quotation.rooms), selectinload(Quotation.surfaces), selectinload(Quotation.lines))
         .where(Quotation.quote_number == quote_number)
     )
     if quotation is None:
