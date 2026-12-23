@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.auth import hash_password
 from app.config import get_settings
 from app.models import AdminSettings, AdminUser, Product, ProductImage
+from app.services.orders import record_opening_balance_if_positive
 
 
 SAMPLE_PRODUCTS = [
@@ -286,9 +287,11 @@ def seed_demo_data(db: Session) -> None:
             item_data["colour_hex"] = item["color"]
             item_data["suitable_parking"] = item["tile_type"] in {"parking", "full body"}
             item_data["suitable_exterior"] = item["tile_type"] in {"elevation", "full body", "porcelain"}
+            item_data["low_stock_threshold_boxes"] = 10
             product = Product(**item_data, is_active=True)
             db.add(product)
             db.flush()
+            record_opening_balance_if_positive(db, product)
             img_url = _generate_sample_swatch(settings.upload_dir, item["code"], item["color"], item["tile_type"])
             db.add(
                 ProductImage(

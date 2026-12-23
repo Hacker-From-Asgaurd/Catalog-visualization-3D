@@ -1,13 +1,18 @@
 import type {
+  AdminDashboard,
   AdminSettings,
   CalculationPreview,
   FilterFacets,
+  InventoryProduct,
+  Order,
+  OrderSummary,
   Product,
   ProductListResponse,
   PublicConfig,
   QuotationAdminSummary,
   QuotationPublic,
   RoomInput,
+  StockMovement,
   SurfaceInput,
 } from "./types";
 
@@ -187,7 +192,18 @@ export async function adminUploadProductImage(token: string, productId: number, 
 export async function adminImportCsv(
   token: string,
   file: File
-): Promise<{ created: number; updated: number; errors: Array<{ row: number; code: string | null; error: string }> }> {
+): Promise<{
+  created: number;
+  updated: number;
+  errors: Array<{ row: number; code: string | null; error: string }>;
+  ignored_stock: Array<{
+    row: number;
+    code: string | null;
+    submitted_stock_boxes: number;
+    current_on_hand_boxes: number;
+    message: string;
+  }>;
+}> {
   const form = new FormData();
   form.append("file", file);
   return apiFetch("/api/admin/products/import-csv", {
@@ -217,4 +233,97 @@ export function adminListQuotations(token: string, q?: string): Promise<Quotatio
   return apiFetch(`/api/admin/quotations?${sp.toString()}`, {
     headers: authHeaders(token),
   });
+}
+
+// ---------- Phase 3B: Orders, Inventory & Dashboard ----------
+
+export function adminGetDashboard(token: string): Promise<AdminDashboard> {
+  return apiFetch("/api/admin/dashboard", { headers: authHeaders(token) });
+}
+
+export function adminListOrders(
+  token: string,
+  params?: { status?: string; q?: string }
+): Promise<OrderSummary[]> {
+  const sp = new URLSearchParams();
+  if (params?.status) sp.set("status", params.status);
+  if (params?.q) sp.set("q", params.q);
+  return apiFetch(`/api/admin/orders?${sp.toString()}`, { headers: authHeaders(token) });
+}
+
+export function adminGetOrder(token: string, orderId: number): Promise<Order> {
+  return apiFetch(`/api/admin/orders/${orderId}`, { headers: authHeaders(token) });
+}
+
+export function adminCreateOrderFromQuotation(
+  token: string,
+  payload: { quotation_id?: number; quote_number?: string; notes?: string }
+): Promise<Order> {
+  return apiFetch("/api/admin/orders/from-quotation", {
+    method: "POST",
+    headers: authHeaders(token, { "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function adminConfirmOrder(token: string, orderId: number): Promise<Order> {
+  return apiFetch(`/api/admin/orders/${orderId}/confirm`, {
+    method: "POST",
+    headers: authHeaders(token),
+  });
+}
+
+export function adminDispatchOrder(token: string, orderId: number): Promise<Order> {
+  return apiFetch(`/api/admin/orders/${orderId}/dispatch`, {
+    method: "POST",
+    headers: authHeaders(token),
+  });
+}
+
+export function adminDeliverOrder(token: string, orderId: number): Promise<Order> {
+  return apiFetch(`/api/admin/orders/${orderId}/deliver`, {
+    method: "POST",
+    headers: authHeaders(token),
+  });
+}
+
+export function adminCancelOrder(token: string, orderId: number, reason?: string): Promise<Order> {
+  return apiFetch(`/api/admin/orders/${orderId}/cancel`, {
+    method: "POST",
+    headers: authHeaders(token, { "Content-Type": "application/json" }),
+    body: JSON.stringify({ reason: reason || null }),
+  });
+}
+
+export function adminListInventory(
+  token: string,
+  params?: { low_stock_only?: boolean; q?: string }
+): Promise<InventoryProduct[]> {
+  const sp = new URLSearchParams();
+  if (params?.low_stock_only) sp.set("low_stock_only", "true");
+  if (params?.q) sp.set("q", params.q);
+  return apiFetch(`/api/admin/inventory?${sp.toString()}`, { headers: authHeaders(token) });
+}
+
+export function adminCreateInventoryMovement(
+  token: string,
+  productId: number,
+  payload: { movement_type: "receipt" | "adjustment"; quantity_boxes: number; reason: string }
+): Promise<StockMovement> {
+  return apiFetch(`/api/admin/inventory/${productId}/movements`, {
+    method: "POST",
+    headers: authHeaders(token, { "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+}
+
+export function adminListInventoryMovements(
+  token: string,
+  params?: { product_id?: number; movement_type?: string; limit?: number }
+): Promise<StockMovement[]> {
+  const sp = new URLSearchParams();
+  if (params?.product_id) sp.set("product_id", String(params.product_id));
+  if (params?.movement_type) sp.set("movement_type", params.movement_type);
+  if (params?.limit) sp.set("limit", String(params.limit));
+  return apiFetch(`/api/admin/inventory/movements?${sp.toString()}`, { headers: authHeaders(token) });
 }

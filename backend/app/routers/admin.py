@@ -14,6 +14,7 @@ from app.schemas import (
     AdminLoginRequest,
     AdminSettingsSchema,
     CSVImportError,
+    CSVImportIgnoredStock,
     CSVImportResponse,
     ProductCreate,
     ProductImageOut,
@@ -24,6 +25,7 @@ from app.schemas import (
     QuotationPublicOut,
     TokenResponse,
 )
+from app.services.orders import record_opening_balance_if_positive
 from app.services.pdf import generate_quotation_pdf
 from app.services.uploads import save_product_image
 
@@ -68,13 +70,15 @@ def admin_list_products(
 def admin_create_product(
     payload: ProductCreate,
     db: Session = Depends(get_db),
-    _: AdminUser = Depends(get_current_admin),
+    admin_user: AdminUser = Depends(get_current_admin),
 ):
     existing = db.scalar(select(Product).where(Product.code == payload.code))
     if existing is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Product code '{payload.code}' already exists")
     product = Product(**payload.model_dump())
     db.add(product)
+    db.flush()
+    record_opening_balance_if_positive(db, product, admin_user_id=admin_user.id)
     db.commit()
     db.refresh(product)
     return db.scalar(select(Product).options(selectinload(Product.images)).where(Product.id == product.id))
@@ -92,6 +96,18 @@ def admin_update_product(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
 
     updates = payload.model_dump(exclude_unset=True)
+    ignored_fields: list[str] = []
+    warning_message: str | None = None
+
+    if "stock_boxes" in updates:
+        submitted_stock = updates.pop("stock_boxes")
+        if submitted_stock is not None and submitted_stock not in {product.on_hand_boxes, product.available_boxes}:
+            ignored_fields.append("stock_boxes")
+            warning_message = (
+                f"Ignored stock_boxes={submitted_stock} on product edit "
+                f"(on hand remains {product.on_hand_boxes}); use receipt or adjustment to change stock."
+            )
+
     if "code" in updates and updates["code"] != product.code:
         conflict = db.scalar(select(Product).where(Product.code == updates["code"], Product.id != product_id))
         if conflict is not None:
@@ -102,7 +118,11 @@ def admin_update_product(
 
     db.commit()
     db.refresh(product)
-    return db.scalar(select(Product).options(selectinload(Product.images)).where(Product.id == product.id))
+    saved = db.scalar(select(Product).options(selectinload(Product.images)).where(Product.id == product.id))
+    out = ProductOut.model_validate(saved)
+    out.ignored_fields = ignored_fields
+    out.warning_message = warning_message
+    return out
 
 
 @router.delete("/products/{product_id}", response_model=ProductOut)
@@ -183,7 +203,7 @@ def admin_sample_csv(_: AdminUser = Depends(get_current_admin)):
 async def admin_import_csv(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
-    _: AdminUser = Depends(get_current_admin),
+    admin_user: AdminUser = Depends(get_current_admin),
 ):
     raw = await file.read()
     try:
@@ -215,6 +235,7 @@ async def admin_import_csv(
     created = 0
     updated = 0
     errors: list[CSVImportError] = []
+    ignored_stock: list[CSVImportIgnoredStock] = []
 
     for row_num, row in enumerate(reader, start=2):
         code = (row.get("code") or "").strip()
@@ -224,6 +245,8 @@ async def admin_import_csv(
                 raise ValueError(f"Invalid tile_type '{tile_type}'")
             is_active_raw = (row.get("is_active") or "true").strip().lower()
             is_active = is_active_raw in {"true", "1", "yes", "y"}
+            threshold_raw = (row.get("low_stock_threshold_boxes") or "").strip()
+            low_stock_threshold = int(threshold_raw) if threshold_raw != "" else None
             parsed = ProductCreate(
                 code=code,
                 name=(row.get("name") or "").strip(),
@@ -236,6 +259,7 @@ async def admin_import_csv(
                 tiles_per_box=int(row["tiles_per_box"]),
                 price_per_m2=Decimal(str(row["price_per_m2"]).strip()),
                 stock_boxes=int(row["stock_boxes"]),
+                low_stock_threshold_boxes=low_stock_threshold,
                 colour_hex=(row.get("colour_hex") or "").strip() or None,
                 suitable_parking=(row.get("suitable_parking") or "false").strip().lower() in {"true", "1", "yes", "y"},
                 suitable_exterior=(row.get("suitable_exterior") or "false").strip().lower() in {"true", "1", "yes", "y"},
@@ -244,17 +268,36 @@ async def admin_import_csv(
             )
             existing = db.scalar(select(Product).where(Product.code == parsed.code))
             if existing is None:
-                db.add(Product(**parsed.model_dump()))
+                new_prod = Product(**parsed.model_dump())
+                db.add(new_prod)
+                db.flush()
+                record_opening_balance_if_positive(db, new_prod, admin_user_id=admin_user.id)
                 created += 1
             else:
-                for k, v in parsed.model_dump().items():
+                # Never alter stock on CSV import of existing products
+                for k, v in parsed.model_dump(exclude={"stock_boxes"}).items():
+                    if k == "low_stock_threshold_boxes" and "low_stock_threshold_boxes" not in (reader.fieldnames or []):
+                        continue
                     setattr(existing, k, v)
+                if parsed.stock_boxes != existing.on_hand_boxes:
+                    ignored_stock.append(
+                        CSVImportIgnoredStock(
+                            row=row_num,
+                            code=code,
+                            submitted_stock_boxes=parsed.stock_boxes,
+                            current_on_hand_boxes=existing.on_hand_boxes,
+                            message=(
+                                f"Row {row_num} ({code}): ignored stock_boxes={parsed.stock_boxes}; "
+                                f"existing stock remains {existing.on_hand_boxes} on hand (use receipt or adjustment)."
+                            ),
+                        )
+                    )
                 updated += 1
         except (ValueError, InvalidOperation, KeyError) as exc:
             errors.append(CSVImportError(row=row_num, code=code or None, error=str(exc)))
 
     db.commit()
-    return CSVImportResponse(created=created, updated=updated, errors=errors)
+    return CSVImportResponse(created=created, updated=updated, errors=errors, ignored_stock=ignored_stock)
 
 
 @router.get("/settings", response_model=AdminSettingsSchema)

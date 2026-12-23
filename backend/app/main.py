@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from app.config import get_settings
 from app.database import SessionLocal
 from app.rate_limit import admin_login_limiter, calculator_preview_limiter, quotation_create_limiter
-from app.routers import admin, public
+from app.routers import admin, admin_orders, public
 from app.services.seed import ensure_admin_user, seed_demo_data
 
 
@@ -46,6 +46,7 @@ def create_app() -> FastAPI:
     app.mount("/uploads", StaticFiles(directory=settings.upload_dir), name="uploads")
     app.include_router(public.router)
     app.include_router(admin.router)
+    app.include_router(admin_orders.router)
     return app
 
 

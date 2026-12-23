@@ -52,6 +52,10 @@ export interface Product {
   tiles_per_box: number;
   price_per_m2: string | number;
   stock_boxes: number;
+  on_hand_boxes?: number;
+  reserved_boxes?: number;
+  available_boxes?: number;
+  low_stock_threshold_boxes?: number | null;
   colour_hex: string | null;
   suitable_parking: boolean;
   suitable_exterior: boolean;
@@ -60,6 +64,8 @@ export interface Product {
   created_at: string;
   updated_at: string;
   images: ProductImage[];
+  ignored_fields?: string[];
+  warning_message?: string | null;
 }
 
 export interface ProductListResponse {
@@ -410,4 +416,116 @@ export interface QuotationAdminSummary {
   customer_phone: string | null;
   grand_total: string;
   created_at: string;
+}
+
+export type OrderStatus = "draft" | "confirmed" | "dispatched" | "delivered" | "cancelled";
+
+export interface OrderLine {
+  id: number;
+  product_id: number | null;
+  line_type: string;
+  description: string;
+  product_code_snapshot: string | null;
+  boxes_required: number;
+  quantity: string;
+  unit: string;
+  unit_price: string;
+  discount_amount: string;
+  tax_pct: string;
+  line_total: string;
+  meta_json: Record<string, unknown>;
+}
+
+export interface Order {
+  id: number;
+  order_number: string;
+  quotation_id: number;
+  quote_number: string;
+  status: OrderStatus;
+  customer_name: string | null;
+  customer_phone: string | null;
+  notes: string | null;
+  currency_symbol: string;
+  subtotal_before_tax: string;
+  total_discount: string;
+  total_tax: string;
+  grand_total: string;
+  created_at: string;
+  confirmed_at: string | null;
+  dispatched_at: string | null;
+  delivered_at: string | null;
+  cancelled_at: string | null;
+  cancellation_reason: string | null;
+  lines: OrderLine[];
+}
+
+export interface OrderSummary {
+  id: number;
+  order_number: string;
+  quotation_id: number;
+  quote_number: string;
+  status: OrderStatus;
+  customer_name: string | null;
+  customer_phone: string | null;
+  currency_symbol: string;
+  total_boxes: number;
+  grand_total: string;
+  created_at: string;
+  confirmed_at: string | null;
+  dispatched_at: string | null;
+  delivered_at: string | null;
+  cancelled_at: string | null;
+}
+
+export interface StockMovement {
+  id: number;
+  product_id: number;
+  product_code: string;
+  product_name: string;
+  order_id: number | null;
+  order_number: string | null;
+  movement_type: "receipt" | "reserve" | "release" | "dispatch" | "adjustment";
+  delta_on_hand_boxes: number;
+  delta_reserved_boxes: number;
+  on_hand_after: number;
+  reserved_after: number;
+  available_after: number;
+  reason: string;
+  created_at: string;
+}
+
+export interface InventoryProduct {
+  id: number;
+  code: string;
+  name: string;
+  brand: string;
+  tile_type: string;
+  length_mm: number;
+  width_mm: number;
+  tiles_per_box: number;
+  on_hand_boxes: number;
+  reserved_boxes: number;
+  available_boxes: number;
+  low_stock_threshold_boxes: number | null;
+  is_low_stock: boolean;
+  is_active: boolean;
+}
+
+export interface OrderStatusSummary {
+  status: string;
+  count: number;
+  total_value: string;
+}
+
+export interface AdminDashboard {
+  currency_symbol: string;
+  committed_order_value: string;
+  committed_order_count: number;
+  draft_order_value: string;
+  draft_order_count: number;
+  cancelled_order_value: string;
+  cancelled_order_count: number;
+  orders_by_status: OrderStatusSummary[];
+  low_stock_products: InventoryProduct[];
+  recent_movements: StockMovement[];
 }

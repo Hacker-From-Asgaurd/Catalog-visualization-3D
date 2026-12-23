@@ -4,9 +4,11 @@ import os
 from pathlib import Path
 import tempfile
 
+from alembic import command as alembic_command
+from alembic.config import Config as AlembicConfig
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -32,6 +34,25 @@ from app.models import AdminSettings, AdminUser, Base, Product
 from app.rate_limit import admin_login_limiter, calculator_preview_limiter, quotation_create_limiter
 
 
+_BACKEND_DIR = Path(__file__).resolve().parents[1]
+
+
+def run_alembic_upgrade(target_url: str, revision: str = "head") -> None:
+    prev_url = os.environ.get("DATABASE_URL")
+    os.environ["DATABASE_URL"] = target_url
+    get_settings.cache_clear()
+    try:
+        cfg = AlembicConfig(str(_BACKEND_DIR / "alembic.ini"))
+        cfg.set_main_option("script_location", str(_BACKEND_DIR / "alembic"))
+        cfg.set_main_option("path_separator", "os")
+        cfg.set_main_option("sqlalchemy.url", target_url)
+        alembic_command.upgrade(cfg, revision)
+    finally:
+        if prev_url is not None:
+            os.environ["DATABASE_URL"] = prev_url
+        get_settings.cache_clear()
+
+
 @pytest.fixture()
 def db_engine():
     if _TEST_DB_URL:
@@ -39,17 +60,26 @@ def db_engine():
             raise RuntimeError(f"TEST_DATABASE_URL must be PostgreSQL, got {_TEST_DB_URL}")
         engine = create_engine(_TEST_DB_URL, pool_pre_ping=True)
         assert engine.dialect.name == "postgresql"
+        with engine.begin() as conn:
+            conn.execute(text("DROP SCHEMA IF EXISTS public CASCADE"))
+            conn.execute(text("CREATE SCHEMA public"))
+        run_alembic_upgrade(_TEST_DB_URL, "head")
+        yield engine
+        with engine.begin() as conn:
+            conn.execute(text("DROP SCHEMA IF EXISTS public CASCADE"))
+            conn.execute(text("CREATE SCHEMA public"))
+        engine.dispose()
     else:
         engine = create_engine(
             "sqlite://",
             connect_args={"check_same_thread": False},
             poolclass=StaticPool,
         )
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
-    yield engine
-    Base.metadata.drop_all(bind=engine)
-    engine.dispose()
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        yield engine
+        Base.metadata.drop_all(bind=engine)
+        engine.dispose()
 
 
 @pytest.fixture()
@@ -128,8 +158,12 @@ def make_product(
     tiles_per_box: int = 2,
     price_per_m2: Decimal = Decimal("800.00"),
     stock_boxes: int = 50,
+    low_stock_threshold_boxes: int | None = None,
     is_active: bool = True,
+    record_ledger: bool = True,
 ) -> Product:
+    from app.services.orders import record_opening_balance_if_positive
+
     p = Product(
         code=code,
         name=name,
@@ -142,9 +176,13 @@ def make_product(
         tiles_per_box=tiles_per_box,
         price_per_m2=price_per_m2,
         stock_boxes=stock_boxes,
+        low_stock_threshold_boxes=low_stock_threshold_boxes,
         is_active=is_active,
     )
     db.add(p)
+    db.flush()
+    if record_ledger:
+        record_opening_balance_if_positive(db, p)
     db.commit()
     db.refresh(p)
     return p

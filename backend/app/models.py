@@ -2,14 +2,18 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     JSON,
     Numeric,
     Sequence,
     String,
     Text,
+    event,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -50,6 +54,22 @@ ROOM_TYPES: tuple[str, ...] = (
     "parking",
 )
 
+ORDER_STATUSES: tuple[str, ...] = (
+    "draft",
+    "confirmed",
+    "dispatched",
+    "delivered",
+    "cancelled",
+)
+
+MOVEMENT_TYPES: tuple[str, ...] = (
+    "receipt",
+    "reserve",
+    "release",
+    "dispatch",
+    "adjustment",
+)
+
 JSONVariant = JSON().with_variant(JSONB(), "postgresql")
 
 
@@ -62,6 +82,7 @@ class Base(DeclarativeBase):
 
 
 quotation_number_seq = Sequence("quotation_number_seq", start=1, increment=1, metadata=Base.metadata)
+order_number_seq = Sequence("order_number_seq", start=1, increment=1, metadata=Base.metadata)
 
 
 class QuoteSequenceCounter(Base):
@@ -85,6 +106,11 @@ class AdminUser(Base):
 
 class Product(Base):
     __tablename__ = "products"
+    __table_args__ = (
+        CheckConstraint("on_hand_boxes >= 0", name="ck_products_on_hand_nonneg"),
+        CheckConstraint("reserved_boxes >= 0", name="ck_products_reserved_nonneg"),
+        CheckConstraint("reserved_boxes <= on_hand_boxes", name="ck_products_reserved_le_on_hand"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     code: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
@@ -98,6 +124,9 @@ class Product(Base):
     tiles_per_box: Mapped[int] = mapped_column(Integer, nullable=False)
     price_per_m2: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     stock_boxes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    on_hand_boxes: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    reserved_boxes: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    low_stock_threshold_boxes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     colour_hex: Mapped[str | None] = mapped_column(String(7), nullable=True)
     suitable_parking: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     suitable_exterior: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
@@ -107,6 +136,18 @@ class Product(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
     )
+
+    def __init__(self, **kwargs):
+        if "on_hand_boxes" not in kwargs:
+            kwargs["on_hand_boxes"] = kwargs.get("stock_boxes", 0)
+        reserved = kwargs.get("reserved_boxes", 0) or 0
+        kwargs.setdefault("reserved_boxes", reserved)
+        kwargs["stock_boxes"] = max(0, int(kwargs["on_hand_boxes"]) - int(reserved))
+        super().__init__(**kwargs)
+
+    @property
+    def available_boxes(self) -> int:
+        return int(self.on_hand_boxes) - int(self.reserved_boxes)
 
     images: Mapped[list["ProductImage"]] = relationship(
         back_populates="product",
@@ -273,3 +314,118 @@ class QuotationLine(Base):
     meta_json: Mapped[dict] = mapped_column(JSONVariant, nullable=False, default=dict)
 
     quotation: Mapped["Quotation"] = relationship(back_populates="lines")
+
+
+class Order(Base):
+    __tablename__ = "orders"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('draft','confirmed','dispatched','delivered','cancelled')",
+            name="ck_orders_status",
+        ),
+        Index(
+            "uq_orders_active_quotation",
+            "quotation_id",
+            unique=True,
+            postgresql_where=text("status <> 'cancelled'"),
+            sqlite_where=text("status <> 'cancelled'"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    order_number: Mapped[str] = mapped_column(String(40), unique=True, index=True, nullable=False)
+    quotation_id: Mapped[int] = mapped_column(
+        ForeignKey("quotations.id", ondelete="RESTRICT"), index=True, nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(24), default="draft", server_default="draft", index=True, nullable=False)
+
+    customer_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    customer_phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    currency_symbol: Mapped[str] = mapped_column(String(8), nullable=False, default="₹", server_default="₹")
+
+    subtotal_before_tax: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    total_discount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=Decimal("0.00"))
+    total_tax: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    grand_total: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+
+    created_by_admin_id: Mapped[int | None] = mapped_column(
+        ForeignKey("admin_users.id", ondelete="RESTRICT"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancellation_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+    quotation: Mapped["Quotation"] = relationship()
+    lines: Mapped[list["OrderLine"]] = relationship(
+        back_populates="order", cascade="all, delete-orphan", order_by="OrderLine.id"
+    )
+
+
+class OrderLine(Base):
+    __tablename__ = "order_lines"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), index=True, nullable=False)
+    product_id: Mapped[int | None] = mapped_column(
+        ForeignKey("products.id", ondelete="RESTRICT"), index=True, nullable=True
+    )
+
+    line_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    description: Mapped[str] = mapped_column(String(300), nullable=False)
+    product_code_snapshot: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    boxes_required: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+
+    quantity: Mapped[Decimal] = mapped_column(Numeric(12, 4), nullable=False)
+    unit: Mapped[str] = mapped_column(String(24), nullable=False)
+    unit_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    discount_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, default=Decimal("0.00"))
+    tax_pct: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False)
+    line_total: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    meta_json: Mapped[dict] = mapped_column(JSONVariant, nullable=False, default=dict)
+
+    order: Mapped["Order"] = relationship(back_populates="lines")
+    product: Mapped["Product | None"] = relationship()
+
+
+class StockMovement(Base):
+    __tablename__ = "stock_movements"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    product_id: Mapped[int] = mapped_column(
+        ForeignKey("products.id", ondelete="RESTRICT"), index=True, nullable=False
+    )
+    order_id: Mapped[int | None] = mapped_column(
+        ForeignKey("orders.id", ondelete="RESTRICT"), index=True, nullable=True
+    )
+    admin_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("admin_users.id", ondelete="RESTRICT"), nullable=True
+    )
+
+    movement_type: Mapped[str] = mapped_column(String(24), index=True, nullable=False)
+    delta_on_hand_boxes: Mapped[int] = mapped_column(Integer, nullable=False)
+    delta_reserved_boxes: Mapped[int] = mapped_column(Integer, nullable=False)
+    on_hand_after: Mapped[int] = mapped_column(Integer, nullable=False)
+    reserved_after: Mapped[int] = mapped_column(Integer, nullable=False)
+    available_after: Mapped[int] = mapped_column(Integer, nullable=False)
+    reason: Mapped[str] = mapped_column(String(300), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)
+
+    product: Mapped["Product"] = relationship()
+    order: Mapped["Order | None"] = relationship()
+
+
+@event.listens_for(StockMovement, "before_update")
+def _prevent_movement_update(mapper, connection, target):  # noqa: ARG001
+    raise ValueError("stock_movements is append-only; UPDATE is not allowed")
+
+
+@event.listens_for(StockMovement, "before_delete")
+def _prevent_movement_delete(mapper, connection, target):  # noqa: ARG001
+    raise ValueError("stock_movements is append-only; DELETE is not allowed")

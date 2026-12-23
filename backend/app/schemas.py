@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.models import LAYOUT_ORIGINS, PATTERNS, ROOM_TYPES, TILE_TYPES
+from app.models import LAYOUT_ORIGINS, MOVEMENT_TYPES, ORDER_STATUSES, PATTERNS, ROOM_TYPES, TILE_TYPES
 
 
 # ---------- Auth & Config ----------
@@ -63,6 +63,7 @@ class ProductBase(BaseModel):
     tiles_per_box: int = Field(gt=0, le=500)
     price_per_m2: Decimal = Field(ge=Decimal("0"), max_digits=12, decimal_places=2)
     stock_boxes: int = Field(ge=0)
+    low_stock_threshold_boxes: int | None = Field(default=None, ge=0)
     colour_hex: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
     suitable_parking: bool = False
     suitable_exterior: bool = False
@@ -92,6 +93,7 @@ class ProductUpdate(BaseModel):
     tiles_per_box: int | None = Field(default=None, gt=0, le=500)
     price_per_m2: Decimal | None = Field(default=None, ge=Decimal("0"), max_digits=12, decimal_places=2)
     stock_boxes: int | None = Field(default=None, ge=0)
+    low_stock_threshold_boxes: int | None = Field(default=None, ge=0)
     colour_hex: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
     suitable_parking: bool | None = None
     suitable_exterior: bool | None = None
@@ -110,10 +112,16 @@ class ProductOut(ProductBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+    on_hand_boxes: int
+    reserved_boxes: int
+    available_boxes: int
+    low_stock_threshold_boxes: int | None = None
     is_active: bool
     created_at: datetime
     updated_at: datetime
     images: list[ProductImageOut] = []
+    ignored_fields: list[str] = []
+    warning_message: str | None = None
 
 
 class ProductListResponse(BaseModel):
@@ -138,10 +146,19 @@ class CSVImportError(BaseModel):
     error: str
 
 
+class CSVImportIgnoredStock(BaseModel):
+    row: int
+    code: str | None = None
+    submitted_stock_boxes: int
+    current_on_hand_boxes: int
+    message: str
+
+
 class CSVImportResponse(BaseModel):
     created: int
     updated: int
     errors: list[CSVImportError] = []
+    ignored_stock: list[CSVImportIgnoredStock] = []
 
 
 # ---------- Admin Settings ----------
@@ -489,3 +506,156 @@ class QuotationAdminSummaryOut(BaseModel):
     customer_phone: str | None = None
     grand_total: Decimal
     created_at: datetime
+
+
+# ---------- Phase 3B: Orders & Inventory ----------
+
+
+class CreateOrderFromQuotationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    quotation_id: int | None = Field(default=None, gt=0)
+    quote_number: str | None = Field(default=None, min_length=1, max_length=40)
+    notes: str | None = Field(default=None, max_length=1000)
+
+    @model_validator(mode="after")
+    def ensure_quotation_ref(self) -> "CreateOrderFromQuotationRequest":
+        if self.quotation_id is None and not self.quote_number:
+            raise ValueError("Provide either quotation_id or quote_number.")
+        return self
+
+
+class CancelOrderRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str | None = Field(default=None, max_length=300)
+
+
+class OrderLineOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    product_id: int | None = None
+    line_type: str
+    description: str
+    product_code_snapshot: str | None = None
+    boxes_required: int
+    quantity: Decimal
+    unit: str
+    unit_price: Decimal
+    discount_amount: Decimal
+    tax_pct: Decimal
+    line_total: Decimal
+    meta_json: dict = {}
+
+
+class OrderOut(BaseModel):
+    id: int
+    order_number: str
+    quotation_id: int
+    quote_number: str
+    status: Literal["draft", "confirmed", "dispatched", "delivered", "cancelled"]
+    customer_name: str | None = None
+    customer_phone: str | None = None
+    notes: str | None = None
+    currency_symbol: str
+    subtotal_before_tax: Decimal
+    total_discount: Decimal
+    total_tax: Decimal
+    grand_total: Decimal
+    created_at: datetime
+    confirmed_at: datetime | None = None
+    dispatched_at: datetime | None = None
+    delivered_at: datetime | None = None
+    cancelled_at: datetime | None = None
+    cancellation_reason: str | None = None
+    lines: list[OrderLineOut] = []
+
+
+class OrderSummaryOut(BaseModel):
+    id: int
+    order_number: str
+    quotation_id: int
+    quote_number: str
+    status: Literal["draft", "confirmed", "dispatched", "delivered", "cancelled"]
+    customer_name: str | None = None
+    customer_phone: str | None = None
+    currency_symbol: str
+    total_boxes: int
+    grand_total: Decimal
+    created_at: datetime
+    confirmed_at: datetime | None = None
+    dispatched_at: datetime | None = None
+    delivered_at: datetime | None = None
+    cancelled_at: datetime | None = None
+
+
+class InventoryMovementCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    movement_type: Literal["receipt", "adjustment"]
+    quantity_boxes: int
+    reason: str = Field(min_length=1, max_length=300)
+
+    @model_validator(mode="after")
+    def validate_quantity_and_reason(self) -> "InventoryMovementCreateRequest":
+        if not self.reason.strip():
+            raise ValueError("Reason cannot be blank.")
+        if self.movement_type == "receipt" and self.quantity_boxes <= 0:
+            raise ValueError("Receipt quantity_boxes must be greater than 0.")
+        if self.movement_type == "adjustment" and self.quantity_boxes == 0:
+            raise ValueError("Adjustment quantity_boxes cannot be 0.")
+        return self
+
+
+class StockMovementOut(BaseModel):
+    id: int
+    product_id: int
+    product_code: str
+    product_name: str
+    order_id: int | None = None
+    order_number: str | None = None
+    movement_type: str
+    delta_on_hand_boxes: int
+    delta_reserved_boxes: int
+    on_hand_after: int
+    reserved_after: int
+    available_after: int
+    reason: str
+    created_at: datetime
+
+
+class InventoryProductOut(BaseModel):
+    id: int
+    code: str
+    name: str
+    brand: str
+    tile_type: str
+    length_mm: int
+    width_mm: int
+    tiles_per_box: int
+    on_hand_boxes: int
+    reserved_boxes: int
+    available_boxes: int
+    low_stock_threshold_boxes: int | None = None
+    is_low_stock: bool
+    is_active: bool
+
+
+class OrderStatusSummaryOut(BaseModel):
+    status: str
+    count: int
+    total_value: Decimal
+
+
+class AdminDashboardOut(BaseModel):
+    currency_symbol: str
+    committed_order_value: Decimal
+    committed_order_count: int
+    draft_order_value: Decimal
+    draft_order_count: int
+    cancelled_order_value: Decimal
+    cancelled_order_count: int
+    orders_by_status: list[OrderStatusSummaryOut]
+    low_stock_products: list[InventoryProductOut]
+    recent_movements: list[StockMovementOut]
