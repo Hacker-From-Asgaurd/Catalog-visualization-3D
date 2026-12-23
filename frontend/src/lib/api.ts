@@ -362,12 +362,14 @@ export function deleteRoomPhoto(photoToken: string): Promise<{ deleted: boolean 
 
 export function segmentRoomPhoto(
   photoToken: string,
-  payload: { surface_type: "floor" | "wall"; points: Array<{ x: number; y: number; label: 0 | 1 }> }
+  payload: { surface_type: "floor" | "wall"; points: Array<{ x: number; y: number; label: 0 | 1 }> },
+  signal?: AbortSignal
 ): Promise<SegmentSurfaceOut> {
   return apiFetch<SegmentSurfaceOut>(`/api/visualizer/photos/${encodeURIComponent(photoToken)}/segment`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    signal,
   });
 }
 

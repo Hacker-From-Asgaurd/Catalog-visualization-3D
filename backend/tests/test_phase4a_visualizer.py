@@ -265,3 +265,84 @@ def test_segmentation_fallback_rate_limit_and_pinned_weights_license(client, db_
     monkeypatch.delenv("SEGMENTATION_ENABLED", raising=False)
     get_settings.cache_clear()
     photo_upload_limiter.reset()
+
+
+def test_annotation_script_writes_masks_and_manifest_without_model_output(tmp_path):
+    import ast
+    import json
+    import numpy as np
+    from scripts.annotate_phase4a_dataset import (
+        DEFAULT_EVAL_DIR,
+        load_manifest,
+        rasterize_polygon_mask,
+        save_annotation_case,
+    )
+    from scripts.eval_phase4a_segmentation import compute_iou
+
+    # Verify annotation script contains zero references to segmentation model / onnxruntime
+    src_path = Path(__file__).resolve().parents[1] / "scripts" / "annotate_phase4a_dataset.py"
+    tree = ast.parse(src_path.read_text(encoding="utf-8"))
+    imported_names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported_names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported_names.add(node.module)
+    for forbidden in ("onnxruntime", "app.services.segmentation", "segmentation"):
+        assert not any(forbidden in mod for mod in imported_names)
+
+    # Create sample photos and write annotations
+    eval_dir = tmp_path / "eval_phase4a"
+    img_dir = eval_dir / "images"
+    img_dir.mkdir(parents=True)
+    p1 = img_dir / "living_floor.jpg"
+    p2 = img_dir / "bath_wall.png"
+    Image.new("RGB", (400, 300), (200, 190, 180)).save(p1, format="JPEG")
+    Image.new("RGB", (300, 400), (180, 190, 200)).save(p2, format="PNG")
+
+    e1 = save_annotation_case(
+        eval_dir=eval_dir,
+        image_path=p1,
+        surface_type="floor",
+        points=[{"x": 0.5, "y": 0.75, "label": 1}, {"x": 0.1, "y": 0.1, "label": 0}],
+        polygon_norm=[(0.1, 0.5), (0.9, 0.5), (0.9, 0.9), (0.1, 0.9)],
+    )
+    e2 = save_annotation_case(
+        eval_dir=eval_dir,
+        image_path=p2,
+        surface_type="wall",
+        points=[{"x": 0.45, "y": 0.35, "label": 1}],
+        polygon_norm=[(0.2, 0.1), (0.8, 0.1), (0.8, 0.7), (0.2, 0.7)],
+    )
+
+    manifest = load_manifest(eval_dir)
+    assert len(manifest["cases"]) == 2
+    assert e1["ground_truth_mask"] == "masks/living_floor.png"
+    assert e2["surface_type"] == "wall"
+
+    with Image.open(eval_dir / e1["ground_truth_mask"]) as m_img:
+        assert m_img.mode == "L"
+        assert m_img.size == (400, 300)
+        arr = np.asarray(m_img, dtype=np.uint8)
+        assert set(np.unique(arr)).issubset({0, 255})
+        assert arr[210, 200] == 255  # inside polygon
+        assert arr[20, 20] == 0  # outside polygon
+
+        expected = np.asarray(
+            rasterize_polygon_mask(400, 300, [(0.1, 0.5), (0.9, 0.5), (0.9, 0.9), (0.1, 0.9)]),
+            dtype=np.uint8,
+        )
+        assert compute_iou(arr > 127, expected > 127) == 1.0
+
+    # Upserting same photo updates manifest without duplicating the entry
+    save_annotation_case(
+        eval_dir=eval_dir,
+        image_path=p1,
+        surface_type="wall",
+        points=[{"x": 0.5, "y": 0.3, "label": 1}],
+        polygon_norm=[(0.1, 0.1), (0.9, 0.1), (0.9, 0.5), (0.1, 0.5)],
+    )
+    updated_manifest = json.loads((eval_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert len(updated_manifest["cases"]) == 2
+    assert updated_manifest["cases"][0]["surface_type"] == "wall"
+    assert DEFAULT_EVAL_DIR.name == "phase4a_rooms"

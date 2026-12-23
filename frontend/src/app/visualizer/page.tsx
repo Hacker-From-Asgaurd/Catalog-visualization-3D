@@ -8,11 +8,13 @@ import {
   Download,
   Eraser,
   Layers,
+  Loader2,
   MousePointerClick,
   Move,
   RotateCcw,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import {
   deleteRoomPhoto,
@@ -80,6 +82,7 @@ function VisualizerContent() {
   const [points, setPoints] = useState<ClickPointInput[]>([]);
   const [segInfo, setSegInfo] = useState<SegmentSurfaceOut | null>(null);
   const [segmenting, setSegmenting] = useState(false);
+  const [segElapsedSec, setSegElapsedSec] = useState<number>(0);
 
   const [corners, setCorners] = useState<Point2D[]>(DEFAULT_FLOOR_CORNERS);
   const [quadError, setQuadError] = useState<string | null>(null);
@@ -96,6 +99,27 @@ function VisualizerContent() {
   const [tileTexData, setTileTexData] = useState<ImageData | null>(null);
   const draggingCornerIdx = useRef<number | null>(null);
   const paintingActive = useRef<boolean>(false);
+  const segAbortRef = useRef<AbortController | null>(null);
+  const segReqIdRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!segmenting) {
+      setSegElapsedSec(0);
+      return;
+    }
+    const startedAt = Date.now();
+    setSegElapsedSec(0);
+    const id = window.setInterval(() => {
+      setSegElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [segmenting]);
+
+  useEffect(() => {
+    return () => {
+      segAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     Promise.all([getPublicConfig(), listProducts({ page_size: 100, sort: "name" })])
@@ -269,15 +293,37 @@ function VisualizerContent() {
     mImg.src = `data:image/png;base64,${b64}`;
   };
 
+  const cancelSegmentation = useCallback((switchToMode?: ToolMode) => {
+    segReqIdRef.current += 1;
+    if (segAbortRef.current) {
+      segAbortRef.current.abort();
+      segAbortRef.current = null;
+    }
+    setSegmenting(false);
+    if (switchToMode) {
+      setToolMode(switchToMode);
+    }
+  }, []);
+
   const runSegmentation = async (nextPts: ClickPointInput[]) => {
     if (!photo || nextPts.length === 0) return;
+    segAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    segAbortRef.current = ctrl;
+    const reqId = ++segReqIdRef.current;
+
     setSegmenting(true);
     setErrorMsg(null);
     try {
-      const res = await segmentRoomPhoto(photo.photo_token, {
-        surface_type: surfaceType,
-        points: nextPts,
-      });
+      const res = await segmentRoomPhoto(
+        photo.photo_token,
+        {
+          surface_type: surfaceType,
+          points: nextPts,
+        },
+        ctrl.signal
+      );
+      if (ctrl.signal.aborted || reqId !== segReqIdRef.current) return;
       setSegInfo(res);
       if (res.model_used && res.mask_png_base64) {
         applyMaskFromBase64(res.mask_png_base64);
@@ -287,10 +333,20 @@ function VisualizerContent() {
         setToolMode("brush-add");
       }
     } catch (e) {
+      if (
+        (e instanceof DOMException && e.name === "AbortError") ||
+        ctrl.signal.aborted ||
+        reqId !== segReqIdRef.current
+      ) {
+        return;
+      }
       setErrorMsg(e instanceof Error ? e.message : "Segmentation failed; switch to manual brush/corners.");
       setToolMode("brush-add");
     } finally {
-      setSegmenting(false);
+      if (reqId === segReqIdRef.current) {
+        setSegmenting(false);
+        segAbortRef.current = null;
+      }
     }
   };
 
@@ -626,7 +682,14 @@ function VisualizerContent() {
               <button
                 key={m}
                 type="button"
-                onClick={() => setToolMode(m)}
+                data-testid={`tool-${m}`}
+                onClick={() => {
+                  if (segmenting && (m === "brush-add" || m === "brush-erase" || m === "corners")) {
+                    cancelSegmentation(m);
+                  } else {
+                    setToolMode(m);
+                  }
+                }}
                 className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold ${
                   toolMode === m
                     ? "bg-amber-600 text-white"
@@ -639,6 +702,7 @@ function VisualizerContent() {
             <button
               type="button"
               onClick={() => {
+                if (segmenting) cancelSegmentation();
                 setPoints([]);
                 resetFullQuadMask(true);
               }}
@@ -647,6 +711,28 @@ function VisualizerContent() {
               <RotateCcw className="h-3.5 w-3.5" /> Reset Mask
             </button>
           </div>
+
+          {segmenting && (
+            <div
+              data-testid="segmentation-progress"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 bg-amber-50 border border-amber-200 text-amber-900 text-xs"
+            >
+              <div className="flex items-center gap-2">
+                <Loader2 className="h-4 w-4 animate-spin text-amber-700 shrink-0" />
+                <span>
+                  Segmenting {surfaceType} on CPU ({segElapsedSec}s)… You can cancel or switch to Paint/Erase/4 Corners anytime.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => cancelSegmentation("brush-add")}
+                data-testid="cancel-segmentation-btn"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-amber-300 text-amber-900 font-semibold hover:bg-amber-100"
+              >
+                <X className="h-3.5 w-3.5" /> Cancel & Use Manual
+              </button>
+            </div>
+          )}
 
           {(toolMode === "brush-add" || toolMode === "brush-erase") && (
             <div className="flex items-center gap-3 text-xs text-stone-600">
