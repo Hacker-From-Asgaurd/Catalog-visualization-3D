@@ -1,10 +1,22 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AlertTriangle, Box, FileText, Grid2X2, Plus, Printer, Trash2 } from "lucide-react";
-import { Room3DPreview } from "@/components/Room3DPreview";
 import { SurfaceGridPreview } from "@/components/SurfaceGridPreview";
+
+const Room3DPreview = dynamic(
+  () => import("@/components/Room3DPreview").then((mod) => mod.Room3DPreview),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="h-[340px] rounded-xl border border-stone-200 bg-stone-100 flex items-center justify-center text-xs text-stone-500">
+        Loading 3D room viewer...
+      </div>
+    ),
+  }
+);
 import {
   createQuotation,
   formatMoney,
